@@ -2,7 +2,10 @@
 .bws-workspace-nav{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .bws-workspace-nav button{white-space:nowrap}
 .bws-workspace-nav button.active{background:#24473f;border-color:var(--accent);color:var(--accent)}
-.bws-model-file-actions{display:flex;gap:5px;flex-wrap:wrap}
+.bws-model-file-actions{display:grid;gap:5px;max-width:100%;min-width:0}
+.model-file-row,.glb-export-controls{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.glb-export-controls{padding:3px;border:1px solid var(--line,#45504f);border-radius:5px;max-width:100%}
+.glb-export-controls select{width:auto;min-width:0;max-width:100%}
 body[data-studio-workspace] #bonePlacementSection[hidden],body[data-studio-workspace] #bwsAnimationPosePanel[hidden]{display:none!important}
 body[data-studio-workspace="modeling"] #bonePlacementSection,body[data-studio-workspace="animation"] #bonePlacementSection{display:none!important}
 .app.animator-mode{grid-template-rows:auto minmax(160px,1fr) clamp(220px,34vh,420px)}
