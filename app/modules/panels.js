@@ -196,6 +196,8 @@ function pauseGameplayPreview() {
   return true;
 }
 
+let gameplayDefaultFollowDistance = 5;
+
 function resetGameplayPreviewCamera() {
   if (dicePhysicsPreview) { dicePhysicsPreview.reset();updateDiceScore(dicePhysicsPreview.snapshot());return; }
   if (!gameplayRenderer) return;
@@ -212,7 +214,8 @@ function resetGameplayPreviewCamera() {
     gameplayCameraTargetBase.copy(gameplayReferenceTargetBase);
     gameplayCameraTargetBase.y += size.y * .08;
   }
-  gameplayFollowDistance = Math.max(2, size.length() * 1.15);
+  gameplayDefaultFollowDistance = Math.max(2, size.length() * 1.15);
+  gameplayFollowDistance = gameplayDefaultFollowDistance;
   gameplayCameraLocked = true;
   gameplayCameraOrbitOffset = 0;
   gameplayYaw = gameplayCharacterYaw + Math.PI;
@@ -254,7 +257,7 @@ function updateGameplayHint() {
   const actions = gameplayAimClipId("idle") ? "Hold right mouse to aim · Left click for muzzle flash" : "Left click slash · Right click shield block";
   const speedLabel = `${gameplaySpeedMultiplier.toFixed(2).replace(/\.?0+$/, "") || "1"}x`;
   els.gameplayHintText.textContent =
-    `Press Play to control · Mouse steer · Middle mouse orbit · C centers camera · WASD move · Shift run · Space jump${stance}${gameplayAnimationClipId("prone") ? " · Tap Ctrl for prone" : ""} · ${actions} · B/F reserved for spells · Preview Tools: optional systems/look direction · Scroll: speed ${speedLabel} · Esc releases control`;
+    `Press Play to control · Mouse steer · Middle mouse orbit · C centers camera · WASD move · Shift run · Space jump${stance}${gameplayAnimationClipId("prone") ? " · Tap Ctrl for prone" : ""} · ${actions} · B/F reserved for spells · Preview Tools: optional systems/look direction · Wheel: zoom · + / −: speed ${speedLabel} · Esc releases control`;
 }
 
 function updateGameplayArenaStatus(message = "") {
@@ -3090,6 +3093,16 @@ window.addEventListener("keydown", event => {
       }
       return;
     }
+    if (!editingText && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const increase = event.key === "+" || event.key === "=" || event.code === "NumpadAdd";
+      const decrease = event.key === "-" || event.code === "NumpadSubtract";
+      if (increase || decrease) {
+        event.preventDefault();
+        gameplaySpeedMultiplier = THREE.MathUtils.clamp(gameplaySpeedMultiplier * (increase ? 1.1 : 1 / 1.1), GAMEPLAY_SPEED_MIN, GAMEPLAY_SPEED_MAX);
+        updateGameplayHint();
+        return;
+      }
+    }
     if (!editingText && event.code === "KeyC") {
       event.preventDefault();
       resetGameplayPreviewCamera();
@@ -3308,13 +3321,11 @@ gameplayCanvas?.addEventListener("wheel", event => {
   if (!gameplayPreviewVisible()) return;
   if (dicePhysicsPreview) return;
   event.preventDefault();
-  const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
-  gameplaySpeedMultiplier = THREE.MathUtils.clamp(
-    gameplaySpeedMultiplier * factor,
-    GAMEPLAY_SPEED_MIN,
-    GAMEPLAY_SPEED_MAX
-  );
-  updateGameplayHint();
+  if (!event.deltaY) return;
+  const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? gameplayCanvas.clientHeight : 1);
+  const scale = Math.exp(THREE.MathUtils.clamp(pixels * .0015, -.5, .5));
+  gameplayFollowDistance = THREE.MathUtils.clamp(gameplayFollowDistance * scale, gameplayDefaultFollowDistance * .15, gameplayDefaultFollowDistance * 4);
+  syncGameplayFollowCamera();
 }, { passive: false });
 document.addEventListener("mousemove", event => {
   if (!gameplayPreviewVisible() || gameplayPlaybackPaused || !gameplayCameraLocked) return;
