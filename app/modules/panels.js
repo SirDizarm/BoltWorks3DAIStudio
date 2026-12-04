@@ -2305,20 +2305,18 @@ els.loadProjectUrlBtn?.addEventListener("click", async () => {
 els.stopServerBtn?.addEventListener("click", shutdownServerAndCloseApp);
 document.querySelector("#exportJsonBtn").addEventListener("click", () => download(`${currentProjectBaseName()}-scene.json`, JSON.stringify(state(), null, 2), "application/json"));
 document.querySelector("#exportObjBtn").addEventListener("click", () => {
-  exportObjMaterialBundle(objects, currentProjectBaseName());
+  try { exportObjMaterialBundle(objects, currentProjectBaseName()); }
+  catch (error) { log("OBJ export failed: " + error.message); }
 });
 document.querySelector("#exportSelectedObjBtn")?.addEventListener("click", () => {
-  if (!selected?.geometry) {
-    log("Export Selected OBJ needs one selected model or LOD level.");
+  const meshes = selectedObjExportMeshes();
+  if (!meshes.length) {
+    log("Select a mesh or group in the scene tree, or use Export OBJ + MTL for the whole model.");
     return;
   }
-  const fileName = `${currentProjectBaseName()}-${safeFileName(selected.name, "selected-model")}.obj`;
-  const archiveName = exportObjMaterialBundle([selected], fileName.replace(/\.obj$/i, ""));
-  log(`Exported selected model ${selected.name} as an OBJ + MTL material bundle.`, {
-    archiveName,
-    lodLevel: Number.isInteger(selected.userData?.lod?.level) ? selected.userData.lod.level : null,
-    triangles: Math.floor((selected.geometry.index?.count || selected.geometry.getAttribute("position")?.count || 0) / 3)
-  });
+  const label = meshes.length === 1 ? meshes[0].name : "selection";
+  try { exportObjMaterialBundle(meshes, currentProjectBaseName() + "-" + safeFileName(label)); }
+  catch (error) { log("Selected OBJ export failed: " + error.message); }
 });
 document.querySelector("#exportObjPartsBtn").addEventListener("click", exportObjParts);
 els.exportBolt2dBtn?.addEventListener("click", exportBolt2dPackage);

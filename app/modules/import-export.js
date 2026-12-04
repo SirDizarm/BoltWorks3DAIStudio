@@ -1610,7 +1610,7 @@ function updateState() {
   const componentCount = selectedSurfaceVertices.length + selectedSurfaceEdges.length;
   els.stateOutput.textContent = `Scene: ${totalObjects} object${totalObjects === 1 ? "" : "s"} | Selected mesh: ${selectedName} | Model triangles: ${selected ? selectedModelTriangles : "—"} | Selected faces: ${selectedFaceCount} | Selected components: ${componentCount} | Marks: ${markerCount}`;
   const exportSelectedObjBtn = document.querySelector("#exportSelectedObjBtn");
-  if (exportSelectedObjBtn) exportSelectedObjBtn.disabled = !selected?.geometry;
+  if (exportSelectedObjBtn) exportSelectedObjBtn.disabled = !selectedObjExportMeshes().length;
   if (typeof scheduleProjectAutoSave === "function") scheduleProjectAutoSave();
 }
 
@@ -2389,6 +2389,14 @@ function objMaterialColor(material) {
   return [round(color.r), round(color.g), round(color.b)];
 }
 
+function selectedObjExportMeshes() {
+  const checked = checkedObjects();
+  if (checked.length) return checked;
+  if (selectedGroupRecordId) return descendantMeshesForGroup(selectedGroupRecordId);
+  const targets = resolveSelectionTargets("meshes");
+  return targets.length || !selected?.geometry ? targets : [selected];
+}
+
 function exportObjMaterialBundle(targets, exportName) {
   const exportTargets = [...targets].filter(mesh => mesh?.isMesh && mesh.geometry);
   if (!exportTargets.length) {
@@ -2403,30 +2411,58 @@ function exportObjMaterialBundle(targets, exportName) {
   const textureEntries = [];
   const textureNames = new Set();
 
-  exportTargets.forEach((mesh, index) => {
-    const clone = mesh.clone();
-    const sourceMaterial = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-    const material = sourceMaterial?.clone?.() || new THREE.MeshStandardMaterial({ color: "#ffffff" });
-    const materialName = `material_${index + 1}_${idSafe(mesh.name || "part")}`;
-    material.name = materialName;
-    clone.material = material;
-    clone.visible = true;
-    const textureUrl = mesh.userData.textureUrl || null;
-    let texturePath = null;
-    if (/^data:/i.test(textureUrl || "")) {
-      const extension = imageExtensionFromDataUrl(textureUrl, mesh.userData.textureName || "texture.png");
-      const preferredName = fileSafe(mesh.userData.textureName || `${mesh.name || "texture"}${extension}`);
-      const fileName = uniqueTextureFileName(preferredName, { has: name => textureNames.has(name), add: name => textureNames.add(name) });
-      const bytes = dataUrlToBytes(textureUrl);
-      if (bytes) {
-        textureNames.add(fileName);
-        texturePath = `textures/${fileName}`;
-        textureEntries.push({ name: texturePath, data: bytes });
-      }
+  const pathsByUrl = new Map();
+  function writeMaterial(mesh, source, materialName) {
+    const url = importedTextureDataUrl(source?.map) || mesh.userData.textureUrl;
+    let path = pathsByUrl.get(url);
+    if (!path && /^data:image\//i.test(url || "")) {
+      const extension = imageExtensionFromDataUrl(url);
+      const stem = fileSafe(source?.map?.name || mesh.userData.textureName || mesh.name).replace(/\.(png|jpe?g|webp|gif|bmp)$/i, "");
+      const name = uniqueTextureFileName(stem + extension, textureNames);
+      const bytes = dataUrlToBytes(url);
+      if (!bytes) throw new Error("Could not read texture for " + mesh.name);
+      textureNames.add(name);
+      path = "textures/" + name;
+      pathsByUrl.set(url, path);
+      textureEntries.push({ name: path, data: bytes });
     }
-    const color = objMaterialColor(material);
-    materialLines.push(`newmtl ${materialName}\nKd ${color.join(" ")}\nd ${round(material.opacity ?? 1)}\nTr ${round(1 - (material.opacity ?? 1))}${texturePath ? `\nmap_Kd ${texturePath}` : ""}\n`);
-    group.add(clone);
+    if (!path && source?.map) throw new Error("Could not embed the texture for " + mesh.name);
+    const color = objMaterialColor(source);
+    materialLines.push(`newmtl ${materialName}\nKd ${color.join(" ")}\nd ${round(source?.opacity ?? 1)}${path ? "\nmap_Kd " + path : ""}\n`);
+  }
+
+  exportTargets.forEach((mesh, index) => {
+    mesh.updateWorldMatrix(true, false);
+    const geometry = mesh.geometry;
+    const indices = geometry.index;
+    const sections = Array.isArray(mesh.material) ? geometry.groups : [{ start: 0, count: indices?.count ?? geometry.attributes.position.count }];
+    for (const [slot, section] of sections.entries()) {
+      const source = Array.isArray(mesh.material) ? mesh.material[section.materialIndex] : mesh.material;
+      if (!source || !section.count) continue;
+      const part = geometry.clone();
+      if (Array.isArray(mesh.material)) {
+        const end = Math.min(section.start + section.count, indices?.count ?? part.attributes.position.count);
+        part.setIndex(Array.from({ length: end - section.start }, (_, i) => indices ? indices.getX(section.start + i) : section.start + i));
+      }
+      const map = source.map;
+      const uv = part.getAttribute("uv");
+      if (map && uv) {
+        if (map.matrixAutoUpdate) map.updateMatrix();
+        const point = new THREE.Vector2();
+        for (let i = 0; i < uv.count; i++) {
+          point.fromBufferAttribute(uv, i).applyMatrix3(map.matrix);
+          uv.setXY(i, point.x, map.flipY ? point.y : 1 - point.y);
+        }
+      }
+      const material = new THREE.MeshBasicMaterial();
+      material.name = `material_${index + 1}_${slot + 1}_${idSafe(mesh.name || "part")}`;
+      writeMaterial(mesh, source, material.name);
+      const piece = new THREE.Mesh(part, material);
+      piece.name = mesh.name;
+      piece.matrixAutoUpdate = false;
+      piece.matrix.copy(mesh.matrixWorld);
+      group.add(piece);
+    }
   });
   group.updateMatrixWorld(true);
   const objText = `mtllib ${mtlName}\n${new OBJExporter().parse(group)}`;
@@ -2436,7 +2472,7 @@ function exportObjMaterialBundle(targets, exportName) {
     { name: mtlName, data: materialLines.join("\n") },
     ...textureEntries
   ]));
-  log(`Exported ${exportTargets.length} OBJ part${exportTargets.length === 1 ? "" : "s"} with ${materialLines.length} MTL material${materialLines.length === 1 ? "" : "s"} and ${textureEntries.length} texture image${textureEntries.length === 1 ? "" : "s"} in ${archiveName}. Extract the ZIP and keep the OBJ, MTL, and textures folder together.`, archiveName);
+  log(`Exported ${exportTargets.length} OBJ part${exportTargets.length === 1 ? "" : "s"} with ${materialLines.length} MTL material${materialLines.length === 1 ? "" : "s"} and ${textureEntries.length} texture image${textureEntries.length === 1 ? "" : "s"} in ${archiveName}. Extract the OBJ + MTL material bundle and keep its textures folder alongside the model.`, archiveName);
   return archiveName;
 }
 
