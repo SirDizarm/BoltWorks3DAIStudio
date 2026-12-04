@@ -210,12 +210,11 @@ function applyGameplayViewMode() {
 
 function placeGameplayEyeCamera() {
   const head = gameplayEyeBone;
-  const length = head.position.distanceTo(head.tail);
-  const eye = new THREE.Vector3(0, length * .55, length * .32);
-  if (head.poseWorldQuaternion && head.restWorldQuaternion) {
-    eye.applyQuaternion(head.restWorldQuaternion.clone().invert()).applyQuaternion(head.poseWorldQuaternion);
-  }
-  gameplayCamera.position.copy(head.position).add(eye);
+  const skinned = activeSkinRuntime?.threeBones.has(head.id) && head.displayPosition && head.displayTail;
+  const joint = skinned ? head.displayPosition : head.position;
+  const crown = skinned ? head.displayTail : head.tail;
+  const forward = new THREE.Vector3(Math.sin(gameplayCharacterYaw), 0, Math.cos(gameplayCharacterYaw));
+  gameplayCamera.position.copy(joint).lerp(crown, .55).addScaledVector(forward, joint.distanceTo(crown) * .32);
   const yaw = gameplayCharacterYaw + gameplayCameraOrbitOffset;
   const direction = new THREE.Vector3(Math.sin(yaw) * Math.cos(gameplayPitch), -Math.sin(gameplayPitch), Math.cos(yaw) * Math.cos(gameplayPitch));
   gameplayCamera.lookAt(direction.add(gameplayCamera.position));
