@@ -453,6 +453,9 @@ function gameplayAnimationClipId(kind) {
     const aimed = gameplayAimClipId(kind);
     if (aimed) return aimed;
   }
+  if (["strafe left", "strafe right", "backward", "sneak left", "sneak right", "sneak backward"].includes(kind)) {
+    return Object.entries(animationState.clips || {}).find(([, clip]) => clip.name?.toLowerCase() === kind)?.[0] || null;
+  }
   const patterns = {
     idle: [/^idle\b/i],
     walk: [/^walk\b/i],
@@ -501,7 +504,7 @@ function gameplayClipStrideSpeed(kind) {
   const samples = ["left", "right"].map(side => {
     const thigh = gameplayLegBone(side, "thigh");
     const keys = thigh ? clip.keys?.[thigh.id] || [] : [];
-    const values = keys.map(key => Number(key.rotation?.[0])).filter(Number.isFinite);
+    const values = keys.map(key => Number(key.rotation?.[kind.startsWith("strafe") || kind === "sneak left" || kind === "sneak right" ? 2 : 0])).filter(Number.isFinite);
     const swing = values.length > 1 ? Math.max(...values) - Math.min(...values) : 0;
     return { length: gameplayLegLength(side), swing };
   }).filter(sample => sample.length > 0);
@@ -539,7 +542,7 @@ function advanceGameplayCharacterAnimation(deltaSeconds, { forcePose = false } =
   const clipId = gameplayAnimationClipId(gameplayLocomotionKind);
   const clip = clipId ? animationState.clips?.[clipId] : null;
   if (!clip || animationState.activeClipId !== clipId || !animationHasKeys()) return false;
-  const rate = gameplayStrideSyncEnabled() && ["walk", "run"].includes(gameplayLocomotionKind)
+  const rate = gameplayStrideSyncEnabled() && ["walk", "run", "backward", "strafe left", "strafe right", "sneak left", "sneak right", "sneak backward"].includes(gameplayLocomotionKind)
     ? gameplaySpeedMultiplier
     : 1;
   gameplayLocomotionClock += Math.max(0, Number(deltaSeconds) || 0) * rate;
@@ -824,7 +827,14 @@ function updateGameplayPreview(deltaSeconds) {
   }
   const lowKind = movement.lengthSq() ? "sneak" : "hunker";
   const sneaking = gameplayKeys.has("KeyX") && !!gameplayAnimationClipId(lowKind);
+  const sideways = Number(gameplayKeys.has("KeyD")) - Number(gameplayKeys.has("KeyA"));
+  const longitudinal = Number(gameplayKeys.has("KeyW")) - Number(gameplayKeys.has("KeyS"));
+  let directional = null;
+  if (longitudinal < 0) directional = sneaking ? "sneak backward" : "backward";
+  else if (!longitudinal && sideways) directional = (sneaking ? "sneak " : "strafe ") + (sideways > 0 ? "right" : "left");
+  const hasDirectional = directional && gameplayAnimationClipId(directional);
   if (jumping) setGameplayCharacterAnimation("jump");
+  else if (hasDirectional) setGameplayCharacterAnimation(directional);
   else if (sneaking) setGameplayCharacterAnimation(lowKind);
   else if (movement.lengthSq()) setGameplayCharacterAnimation(running ? "run" : "walk");
   else setGameplayCharacterAnimation("idle");
@@ -833,10 +843,10 @@ function updateGameplayPreview(deltaSeconds) {
     const worldSize = sceneBounds().getSize(new THREE.Vector3()).length();
     const direction = movement.normalize();
     const gaitSpeed = running ? 1.35 : .72;
-    const matchedSpeed = gameplayStrideSyncEnabled() ? gameplayClipStrideSpeed(running ? "run" : "walk") : 0;
+    const matchedSpeed = gameplayStrideSyncEnabled() ? gameplayClipStrideSpeed(hasDirectional ? directional : running ? "run" : "walk") : 0;
     const legacySpeed = Math.max(.35, worldSize * .055) * gaitSpeed;
     const speed = Math.max(.01, matchedSpeed || legacySpeed) * gameplaySpeedMultiplier;
-    const step = direction.multiplyScalar(speed * (sneaking ? .46 : 1) * deltaSeconds);
+    const step = direction.multiplyScalar(speed * (sneaking && !hasDirectional ? .46 : 1) * deltaSeconds);
     const nextOffset = gameplayCharacterOffset.clone().add(step);
     if (!gameplayMovementBlocked(nextOffset)) gameplayCharacterOffset.copy(nextOffset);
     syncGameplayFollowCamera();
