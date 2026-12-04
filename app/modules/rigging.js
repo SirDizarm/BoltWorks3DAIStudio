@@ -1271,7 +1271,7 @@ function animationJumpLift(frame = animationState.frame) {
   const modelHeight = modelBounds.isEmpty() ? 1 : modelBounds.getSize(new THREE.Vector3()).y;
   return Math.sin(Math.PI * phase) * Math.max(.35, modelHeight * .35);
 }
-function animationSetFrame(frame, { render = true, lightweightPanel = false } = {}) {
+function animationSetFrame(frame, { render = true, lightweightPanel = false, exportPose = false } = {}) {
   // T-Pose is a dedicated rig state, not an animation frame. Ignore timeline,
   // preview, and external scrub requests until a real clip is selected again.
   if (tPoseFittingMode) {
@@ -1313,7 +1313,7 @@ function animationSetFrame(frame, { render = true, lightweightPanel = false } = 
     const scale = a.scale && b.scale ? a.scale.map((v,i)=>v+(b.scale[i]-v)*alpha) : undefined;
     poses.set(bone.id, { position: bone.position.clone(), rotation: bone.rotation.clone(), scale });
   }
-  const jumpLift = animationJumpLift(t);
+  const jumpLift = exportPose ? 0 : animationJumpLift(t);
   if (jumpLift > 0) {
     // Move roots once; hierarchy resolution propagates the lift to descendants.
     for (const bone of rigBones.filter(candidate => !candidate.parentId)) {
@@ -1322,7 +1322,7 @@ function animationSetFrame(frame, { render = true, lightweightPanel = false } = 
       if (pose) pose.position.y += jumpLift;
     }
   }
-  if (typeof applyGameplayCharacterPreviewPose === "function") {
+  if (!exportPose && typeof applyGameplayCharacterPreviewPose === "function") {
     applyGameplayCharacterPreviewPose(poses);
   }
   rigPoseChannels.clear();
@@ -1341,6 +1341,7 @@ function animationSetFrame(frame, { render = true, lightweightPanel = false } = 
     applyAnimationBindings();
   }
   if (render) { rebuildBoneVisuals(); syncBonePanel(); }
+  if (exportPose) return;
   if (lightweightPanel) updateAnimationPlaybackPanel();
   else updateAnimationPanel();
 }

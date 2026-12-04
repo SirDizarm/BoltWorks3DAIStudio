@@ -1986,7 +1986,43 @@ function gameCharacterRestoreEditorState(state, { render = true } = {}) {
 function exportGameCharacterPackage(){return bwsOpenPluginWorkspace('boltworks-game-engine');}
 function exportGameCharacterArmsGlb(){return bwsOpenPluginWorkspace('boltworks-game-engine');}
 
-async function exportFullModelGltf({ binary = true } = {}) {
+// Sample the same joint and rigid-part transforms that drive the animator.
+function authoredGltfClips(entries, copies) {
+  const targets = [...copies].filter(([node]) => node.isBone || objects.includes(node));
+  return entries.map(([id, clip]) => {
+    const end = Math.max(1, Math.round(clip.end || 1));
+    const fps = Math.max(1, clip.fps || 24);
+    Object.assign(animationState, { activeClipId: id, end, fps, keys: clip.keys });
+    const times = Array.from({ length: end + 1 }, (_, frame) => frame / fps);
+    const channels = targets.flatMap(([node, copy]) => ["position", "quaternion", "scale"].map(property => ({
+      node, copy, property, values: [], rest: copy[property].toArray()
+    })));
+    for (let frame = 0; frame <= end; frame++) {
+      animationSetFrame(frame, { render: false, exportPose: true });
+      for (const channel of channels) {
+        const { node, property, values } = channel;
+        const value = node[property].toArray();
+        if (property === "quaternion" && values.length && value.reduce((dot, v, i) => dot + v * values[values.length - 4 + i], 0) < 0) {
+          for (let i = 0; i < 4; i++) value[i] *= -1;
+        }
+        values.push(...value);
+      }
+    }
+    const tracks = [];
+    for (const { copy, property, rest, values } of channels) {
+      const size = rest.length;
+      const constant = values.every((v, i) => Math.abs(v - values[i % size]) < 1e-7);
+      // Keep a timed track even for a clip that holds a single pose.
+      if (constant && tracks.length && rest.every((v, i) => Math.abs(v - values[i]) < 1e-7)) continue;
+      const Track = property === "quaternion" ? THREE.QuaternionKeyframeTrack : THREE.VectorKeyframeTrack;
+      tracks.push(new Track(copy.uuid + "." + property, constant ? [0, end / fps] : times,
+        constant ? [...values.slice(0, size), ...values.slice(0, size)] : values).optimize());
+    }
+    return new THREE.AnimationClip(clip.name || id, end / fps, tracks);
+  });
+}
+
+async function exportFullModelGltf({ binary = true, mode = "preserved" } = {}) {
   const exportRoot = new THREE.Group();
   exportRoot.name = gameCharacterSafeName(currentProjectBaseName(), "boltworks-model");
   const roots = [...new Set(objects.filter(object => !object.userData?.editorHelper).map(object => {
@@ -1999,44 +2035,121 @@ async function exportFullModelGltf({ binary = true } = {}) {
     return;
   }
   try {
-    const animations = [];
-    for (const object of roots) {
-      object.updateWorldMatrix(true, true);
-      let hasSkin = false;
-      object.traverse(node => { if (node.isSkinnedMesh) hasSkin = true; });
-      // Object3D.clone JSON-stringifies userData before GLTFExporter runs.
-      // Editor geometry/texture caches and imported clips are not glTF extras:
-      // their authoritative data is exported through the normal glTF channels.
-      const originalUserData = new Map();
-      let clone;
-      try {
-        object.traverse(node => {
-          originalUserData.set(node, node.userData);
-          node.userData = node.userData?.gltfExtensions
-            ? { gltfExtensions: node.userData.gltfExtensions } : {};
-        });
-        clone = hasSkin ? cloneSkeleton(object) : object.clone(true);
-      } finally {
-        for (const [node, userData] of originalUserData) node.userData = userData;
+    if (mode === "files" && !window.showDirectoryPicker) throw new Error("Folder export requires a browser with directory access, such as Edge or Chrome. Use Current timeline clip to download one GLB here.");
+    const folder = mode === "files" ? await window.showDirectoryPicker({ mode: "readwrite" }) : null;
+    const copies = new Map();
+    let animations = [];
+    const authored = mode !== "preserved";
+    const state = authored ? gameCharacterCaptureEditorState() : null;
+    const fitting = tPoseFittingMode;
+    try {
+      if (authored) {
+        syncActiveAnimationClip();
+        animationState.playing = false;
+        tPoseFittingMode = false;
+        restoreAnimationBindPose({ render: false });
       }
-      object.matrixWorld.decompose(clone.position, clone.quaternion, clone.scale);
-      clone.visible = object.visible;
-      exportRoot.add(clone);
-      if (Array.isArray(object.userData?.bwsImportedAnimations)) animations.push(...object.userData.bwsImportedAnimations);
+      for (const object of roots) {
+        object.updateWorldMatrix(true, true);
+        let hasSkin = false;
+        object.traverse(node => { if (node.isSkinnedMesh) hasSkin = true; });
+        // Object3D.clone JSON-stringifies userData before GLTFExporter runs.
+        // Editor geometry/texture caches and imported clips are not glTF extras:
+        // their authoritative data is exported through the normal glTF channels.
+        const originalUserData = new Map();
+        let clone;
+        try {
+          object.traverse(node => {
+            originalUserData.set(node, node.userData);
+            node.userData = node.userData?.gltfExtensions
+              ? { gltfExtensions: node.userData.gltfExtensions } : {};
+          });
+          clone = hasSkin ? cloneSkeleton(object) : object.clone(true);
+        } finally {
+          for (const [node, userData] of originalUserData) node.userData = userData;
+        }
+        object.matrixWorld.decompose(clone.position, clone.quaternion, clone.scale);
+        clone.visible = object.visible;
+        clone.traverse(node => {
+          if (!node.isSkinnedMesh) return;
+          const weights = node.geometry.getAttribute("skinWeight");
+          const indices = node.geometry.getAttribute("skinIndex");
+          if (!weights || !indices) return;
+          // Keep cleanup on the export copy. Some engines inspect unused joint slots.
+          node.geometry = node.geometry.clone();
+          const clean = node.geometry.getAttribute("skinIndex");
+          for (let i = 0; i < weights.count; i++) {
+            for (let slot = 0; slot < weights.itemSize; slot++) {
+              if (weights.getComponent(i, slot) === 0) clean.setComponent(i, slot, 0);
+            }
+          }
+        });
+        exportRoot.add(clone);
+        const originals = [], clones = [];
+        object.traverse(node => originals.push(node));
+        clone.traverse(node => clones.push(node));
+        originals.forEach((node, i) => copies.set(node, clones[i]));
+        if (!authored && Array.isArray(object.userData?.bwsImportedAnimations)) animations.push(...object.userData.bwsImportedAnimations);
+      }
+      if (authored && mode !== "model") {
+        const entries = Object.entries(animationState.clips || {}).filter(([id, clip]) =>
+          (mode !== "current" || id === state.animation.activeClipId) && Object.values(clip.keys || {}).some(keys => keys.length));
+        if (!entries.length) throw new Error("Select a timeline clip with animation keys.");
+        animations = authoredGltfClips(entries, copies);
+      }
+    } finally {
+      if (state) {
+        tPoseFittingMode = fitting;
+        gameCharacterRestoreEditorState(state);
+      }
     }
-    const exported = await new GLTFExporter().parseAsync(exportRoot, {
+    const exporter = new GLTFExporter();
+    exporter.register(writer => ({
+      afterParse() {
+        const { nodes = [], skins = [] } = writer.json;
+        const parents = new Map();
+        nodes.forEach((node, i) => node.children?.forEach(child => parents.set(child, i)));
+        function ancestors(index) {
+          const path = [];
+          while (index !== undefined) { path.push(index); index = parents.get(index); }
+          return path;
+        }
+        for (const skin of skins) {
+          const paths = skin.joints.map(ancestors);
+          const root = paths[0]?.find(candidate => paths.every(path => path.includes(candidate)));
+          if (root === undefined) delete skin.skeleton;
+          else skin.skeleton = root;
+        }
+      }
+    }));
+    const write = clips => exporter.parseAsync(exportRoot, {
       binary,
-      animations,
+      animations: clips,
       onlyVisible: false,
       trs: true,
       includeCustomExtensions: true
     });
-    const extension = binary ? "glb" : "gltf";
-    const fileName = `${gameCharacterSafeName(currentProjectBaseName(), "boltworks-model")}.${extension}`;
+    const base = gameCharacterSafeName(currentProjectBaseName(), "boltworks-model");
+    if (folder) {
+      const unique = await folder.getDirectoryHandle(base + "-clips-" + Date.now(), { create: true });
+      for (const [index, clip] of animations.entries()) {
+        const file = await unique.getFileHandle((index + 1) + "-" + gameCharacterSafeName(clip.name, "clip") + ".glb", { create: true });
+        const data = await write([clip]);
+        const stream = await file.createWritable();
+        await stream.write(data);
+        await stream.close();
+      }
+      log("Wrote " + animations.length + " textured GLBs to " + unique.name);
+      return;
+    }
+    const exported = await write(animations);
+    const suffix = mode === "current" ? "-" + gameCharacterSafeName(animations[0].name, "clip") : mode === "all" ? "-animated" : "";
+    const fileName = base + suffix + (binary ? ".glb" : ".gltf");
     const payload = binary ? exported : createProjectJsonBlob(exported);
     downloadBlob(fileName, new Blob([payload], { type: binary ? "model/gltf-binary" : "model/gltf+json" }));
     log(`Exported ${fileName} as a standard full-model ${binary ? "GLB" : "self-contained glTF"}. No game-engine layer masks or character manifest were added.`);
   } catch (error) {
+    if (error.name === "AbortError") return;
     console.error(error);
     log(`Full Model ${binary ? "GLB" : "glTF"} export failed: ${error?.message || error}`);
   }

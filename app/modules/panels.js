@@ -2320,7 +2320,7 @@ document.querySelector("#exportSelectedObjBtn")?.addEventListener("click", () =>
 });
 document.querySelector("#exportObjPartsBtn").addEventListener("click", exportObjParts);
 els.exportBolt2dBtn?.addEventListener("click", exportBolt2dPackage);
-document.querySelector("#exportGlbBtn")?.addEventListener("click", () => exportFullModelGltf({ binary: true }));
+document.querySelector("#exportGlbBtn")?.addEventListener("click", () => exportFullModelGltf({ binary: true, mode: document.querySelector("#glbClipMode").value }));
 document.querySelector("#exportGltfBtn")?.addEventListener("click", () => exportFullModelGltf({ binary: false }));
 els.importGlbBtn?.addEventListener("click", () => els.importGlbFile?.click());
 els.importGlbFile?.addEventListener("change", async event => {
