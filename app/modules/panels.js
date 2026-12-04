@@ -197,6 +197,31 @@ function pauseGameplayPreview() {
 }
 
 let gameplayDefaultFollowDistance = 5;
+const gameplayEyeView = document.querySelector("#gameplayEyeView");
+let gameplayEyeBone = null;
+let gameplayEyeFov = 70;
+
+function applyGameplayViewMode() {
+  gameplayCamera.near = gameplayEyeView.checked ? Math.min(camera.near, gameplayEyeBone.position.distanceTo(gameplayEyeBone.tail) * .05 || .01) : camera.near;
+  gameplayCamera.fov = gameplayEyeView.checked ? gameplayEyeFov : 70;
+  gameplayCamera.updateProjectionMatrix();
+  syncGameplayFollowCamera();
+}
+
+function placeGameplayEyeCamera() {
+  const head = gameplayEyeBone;
+  const length = head.position.distanceTo(head.tail);
+  const eye = new THREE.Vector3(0, length * .55, length * .32);
+  if (head.poseWorldQuaternion && head.restWorldQuaternion) {
+    eye.applyQuaternion(head.restWorldQuaternion.clone().invert()).applyQuaternion(head.poseWorldQuaternion);
+  }
+  gameplayCamera.position.copy(head.position).add(eye);
+  const yaw = gameplayCharacterYaw + gameplayCameraOrbitOffset;
+  const direction = new THREE.Vector3(Math.sin(yaw) * Math.cos(gameplayPitch), -Math.sin(gameplayPitch), Math.cos(yaw) * Math.cos(gameplayPitch));
+  gameplayCamera.lookAt(direction.add(gameplayCamera.position));
+}
+
+gameplayEyeView.addEventListener("change", applyGameplayViewMode);
 
 function resetGameplayPreviewCamera() {
   if (dicePhysicsPreview) { dicePhysicsPreview.reset();updateDiceScore(dicePhysicsPreview.snapshot());return; }
@@ -206,6 +231,10 @@ function resetGameplayPreviewCamera() {
   bounds.getCenter(gameplayReferenceTargetBase);
   const rootBone = rigBones.find(bone => !bone.parentId);
   const headBone = rigBones.find(bone => /(^|\s)(head|skull)($|\s)/i.test(`${bone.id || ""} ${bone.name || ""}`));
+  gameplayEyeBone = headBone?.tail ? headBone : null;
+  gameplayEyeView.disabled = !gameplayEyeBone;
+  if (!gameplayEyeBone) gameplayEyeView.checked = false;
+  gameplayEyeFov = 70;
   const rootAnchor = rootBone?.bindPosition || rootBone?.position;
   const headAnchor = headBone?.bindPosition || headBone?.position;
   if (rootAnchor && headAnchor) {
@@ -220,14 +249,13 @@ function resetGameplayPreviewCamera() {
   gameplayCameraOrbitOffset = 0;
   gameplayYaw = gameplayCharacterYaw + Math.PI;
   gameplayPitch = 0;
-  gameplayCamera.near = camera.near;
   gameplayCamera.far = camera.far;
-  gameplayCamera.updateProjectionMatrix();
-  syncGameplayFollowCamera();
+  applyGameplayViewMode();
 }
 
 function syncGameplayFollowCamera() {
   if (!gameplayRenderer) return;
+  if (gameplayEyeView.checked) return placeGameplayEyeCamera();
   if (gameplayCameraLocked) gameplayYaw = gameplayCharacterYaw + Math.PI + gameplayCameraOrbitOffset;
   const target = gameplayCameraTargetBase.clone().add(gameplayCharacterOffset);
   if (gameplayProne) target.y = gameplayCharacterOffset.y + (target.y - gameplayCharacterOffset.y) * .32;
@@ -257,7 +285,7 @@ function updateGameplayHint() {
   const actions = gameplayAimClipId("idle") ? "Hold right mouse to aim · Left click for muzzle flash" : "Left click slash · Right click shield block";
   const speedLabel = `${gameplaySpeedMultiplier.toFixed(2).replace(/\.?0+$/, "") || "1"}x`;
   els.gameplayHintText.textContent =
-    `Press Play to control · Mouse steer · Middle mouse orbit · C centers camera · WASD move · Shift run · Space jump${stance}${gameplayAnimationClipId("prone") ? " · Tap Ctrl for prone" : ""} · ${actions} · B/F reserved for spells · Preview Tools: optional systems/look direction · Wheel: zoom · + / −: speed ${speedLabel} · Esc releases control`;
+    `Press Play to control · Mouse steer · Middle mouse orbit · C centers camera · WASD move · Shift run · Space jump${stance}${gameplayAnimationClipId("prone") ? " · Tap Ctrl for prone" : ""} · ${actions} · B/F reserved for spells · Preview Tools: optional systems/look direction · V switches view · Wheel: zoom · + / −: speed ${speedLabel} · Esc releases control`;
 }
 
 function updateGameplayArenaStatus(message = "") {
@@ -743,6 +771,7 @@ function openGameplayPreview() {
   gameplayJumpHeight = 0;
   gameplaySpeedMultiplier = 1;
   buildGameplayArena();
+  gameplayEyeView.checked = false;
   resetGameplayPreviewCamera();
   gameplayLastFrame = performance.now();
   resizeGameplayPreview();
@@ -923,7 +952,21 @@ function renderGameplayPreview() {
   helpers.forEach(helper => { helper.visible = false; });
   const stowedEquipment = applyGameplayCrawlEquipmentStow();
   drawGameplayFlash();
-  gameplayRenderer.render(scene, gameplayCamera);
+  const hiddenHeadParts = [];
+  try {
+    if (gameplayEyeView.checked) {
+      placeGameplayEyeCamera();
+      for (const mesh of objects) {
+        if (mesh.visible && /\b(head|skull|helmet|face|hair|eyes?|neck|pinna)\b/i.test((mesh.userData.groupName || "") + " " + mesh.name)) {
+          hiddenHeadParts.push(mesh);
+          mesh.visible = false;
+        }
+      }
+    }
+    gameplayRenderer.render(scene, gameplayCamera);
+  } finally {
+    for (const mesh of hiddenHeadParts) mesh.visible = true;
+  }
   gameplayFlash?.removeFromParent();
   for (const { object, position, quaternion } of stowedEquipment) {
     object.position.copy(position);
@@ -3085,6 +3128,10 @@ window.addEventListener("keydown", event => {
       releaseGameplayControl();
       return;
     }
+    if (!editingText && event.code === "KeyV" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (!event.repeat && !gameplayEyeView.disabled) gameplayEyeView.click();
+      return;
+    }
     if (!editingText && ["ControlLeft", "ControlRight"].includes(event.code)) {
       event.preventDefault();
       if (!event.repeat && gameplayCameraLocked && !gameplayPlaybackPaused && gameplayAnimationClipId("prone") && gameplayAnimationClipId("crawl")) {
@@ -3324,6 +3371,11 @@ gameplayCanvas?.addEventListener("wheel", event => {
   if (!event.deltaY) return;
   const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? gameplayCanvas.clientHeight : 1);
   const scale = Math.exp(THREE.MathUtils.clamp(pixels * .0015, -.5, .5));
+  if (gameplayEyeView.checked) {
+    gameplayEyeFov = THREE.MathUtils.clamp(gameplayEyeFov * scale, 35, 85);
+    applyGameplayViewMode();
+    return;
+  }
   gameplayFollowDistance = THREE.MathUtils.clamp(gameplayFollowDistance * scale, gameplayDefaultFollowDistance * .15, gameplayDefaultFollowDistance * 4);
   syncGameplayFollowCamera();
 }, { passive: false });
@@ -3340,7 +3392,7 @@ document.addEventListener("mousemove", event => {
   gameplayPitch = THREE.MathUtils.clamp(
     gameplayPitch + event.movementY * .0018 * verticalDirection,
     THREE.MathUtils.degToRad(-45),
-    THREE.MathUtils.degToRad(62)
+    THREE.MathUtils.degToRad(gameplayEyeView.checked ? 85 : 62)
   );
   syncGameplayFollowCamera();
   animationSetFrame(animationState.frame, { render: false, lightweightPanel: true });
