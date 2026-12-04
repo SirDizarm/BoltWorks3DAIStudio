@@ -173,11 +173,13 @@ function playGameplayPreview() {
   if (!gameplayPreviewVisible()) return false;
   if (dicePhysicsPreview) { gameplayPlaybackPaused=false;gameplayLastFrame=performance.now();syncGameplayPlaybackUi();return true; }
   gameplayPlaybackPaused = false;
+  gameplayCameraLocked = true;
+  gameplayCanvas.focus({ preventScroll: true });
   gameplayLastFrame = performance.now();
   setGameplayCharacterAnimation(gameplayLocomotionKind || "idle");
   advanceGameplayCharacterAnimation(0, { forcePose: true });
   syncGameplayPlaybackUi();
-  updateGameplayArenaStatus("Playing — click the player screen to take control");
+  updateGameplayArenaStatus("Playing — WASD to move; click the view for mouse capture");
   return true;
 }
 
@@ -235,11 +237,21 @@ function syncGameplayFollowCamera() {
   gameplayCamera.lookAt(target);
 }
 
+function gameplayAimClipId(kind) {
+  const name = `aim ${kind}`;
+  return Object.entries(animationState.clips || {}).find(([, clip]) => {
+    const label = clip.name?.trim().toLowerCase();
+    return label === name || label?.startsWith(name + " ");
+  })?.[0] || null;
+}
+
 function updateGameplayHint() {
   if (!els.gameplayHintText) return;
+  const stance = gameplayAnimationClipId("sneak") ? " · Hold X to sneak" : "";
+  const actions = gameplayAimClipId("idle") ? "Hold right mouse to aim · Left click for muzzle flash" : "Left click slash · Right click shield block";
   const speedLabel = `${gameplaySpeedMultiplier.toFixed(2).replace(/\.?0+$/, "") || "1"}x`;
   els.gameplayHintText.textContent =
-    `Press Play, then click to control · Mouse steer · Middle mouse orbit · C centers camera · WASD move · Shift run · Space jump · Left click slash · Right click shield block · B/F reserved for spells · Crawl disabled · Preview Tools: optional systems/look direction · Scroll: speed ${speedLabel} · Esc releases control`;
+    `Press Play to control · Mouse steer · Middle mouse orbit · C centers camera · WASD move · Shift run · Space jump${stance} · ${actions} · B/F reserved for spells · Preview Tools: optional systems/look direction · Scroll: speed ${speedLabel} · Esc releases control`;
 }
 
 function updateGameplayArenaStatus(message = "") {
@@ -247,11 +259,51 @@ function updateGameplayArenaStatus(message = "") {
   els.gameplayStatusText.textContent = message || `Open arena · Blocks ${gameplayArenaScore.blocked} · Hits ${gameplayArenaScore.hits}`;
 }
 
+let gameplayFlash = null;
+let gameplayFlashAnchor = null;
+let gameplayFlashStarted = null;
+
+function startGameplayFlash() {
+  if (gameplayPlaybackPaused) return;
+  scene.traverseVisible(mesh => {
+    const vertex = mesh.userData?.previewFlashVertex;
+    if (!mesh.isMesh || !Number.isInteger(vertex) || vertex < 0 || vertex >= mesh.geometry.attributes.position.count) return;
+    gameplayFlashAnchor = { mesh, vertex };
+    gameplayFlashStarted = null;
+  });
+}
+
+function drawGameplayFlash() {
+  if (!gameplayFlashAnchor || gameplayPlaybackPaused) return;
+  const now = performance.now();
+  gameplayFlashStarted ??= now;
+  const fade = 1 - (now - gameplayFlashStarted) / 115;
+  if (fade <= 0) { gameplayFlashAnchor = null; return; }
+  if (!gameplayFlash) {
+    const surface = document.createElement("canvas");
+    surface.width = surface.height = 64;
+    const ctx = surface.getContext("2d");
+    const glow = ctx.createRadialGradient(32,32,0,32,32,31);
+    for (const [stop,color] of [[0,"white"],[.18,"#fff6b3"],[.4,"#ffac32"],[1,"transparent"]]) glow.addColorStop(stop,color);
+    ctx.fillStyle = glow;
+    ctx.fillRect(0,0,64,64);
+    gameplayFlash = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(surface), blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  }
+  const {mesh,vertex} = gameplayFlashAnchor;
+  mesh.updateWorldMatrix(true,false);
+  mesh.getVertexPosition(vertex, gameplayFlash.position);
+  mesh.localToWorld(gameplayFlash.position);
+  gameplayFlash.scale.setScalar(gameplayArenaScale * (.12 + .12 * fade));
+  gameplayFlash.material.opacity = fade;
+  gameplayArenaGroup.add(gameplayFlash);
+}
+
 function gameplayArenaMaterial(color, roughness = .8, metalness = .05) {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness });
 }
 
 function buildGameplayArena() {
+  gameplayFlashAnchor = null;
   gameplayArenaGroup.clear();
   gameplayArenaColliders.length = 0;
   gameplayArenaTargets.length = 0;
@@ -397,10 +449,16 @@ function updateGameplayArena(deltaSeconds) {
 }
 
 function gameplayAnimationClipId(kind) {
+  if (gameplayMouseButtons.has(2)) {
+    const aimed = gameplayAimClipId(kind);
+    if (aimed) return aimed;
+  }
   const patterns = {
     idle: [/^idle\b/i],
     walk: [/^walk\b/i],
     run: [/^run\b/i],
+    sneak: [/^sneak\b/i],
+    hunker: [/^hunker\b/i],
     crawl: [/^crawl\b/i, /^sneak\b/i, /crouch/i],
     jump: [/^jump\b/i]
   };
@@ -463,11 +521,12 @@ function setGameplayCharacterAnimation(kind) {
   const clipLoaded = animationState.activeClipId === clipId
     && animationState.keys === clip?.keys
     && animationHasKeys();
-  const changed = gameplayLocomotionKind !== kind || !clipLoaded;
+  const kindChanged = gameplayLocomotionKind !== kind;
+  const changed = kindChanged || !clipLoaded;
   gameplayLocomotionKind = kind;
   if (tPoseFittingMode || !clipLoaded) setActiveAnimationClip(clipId);
   if (changed) {
-    gameplayLocomotionClock = 0;
+    if (kindChanged) gameplayLocomotionClock = 0;
     syncAnimationClipUi();
     if (typeof syncAnimatorClipSelect === "function") syncAnimatorClipSelect();
   }
@@ -612,17 +671,19 @@ function applyGameplayCharacterPreviewPose(poses) {
   if (!gameplayPreviewVisible() || !(poses instanceof Map)) return;
   applyGameplayUpperBodyAction(poses);
   const characterYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), gameplayCharacterYaw);
-  for (const bone of rigBones.filter(candidate => !candidate.parentId)) {
+  const roots = rigBones.filter(candidate => !candidate.parentId);
+  const body = roots.find(candidate => /pelvis|hips/i.test(candidate.name || candidate.id)) || roots[0];
+  const bodyPose = body && poses.get(body.id);
+  if (!bodyPose) return;
+  const authoredPivot = bodyPose.position.clone();
+  const clip = animationState.clips?.[gameplayAnimationClipId(gameplayLocomotionKind)];
+  const rootAnchor = sampleGameplayClipPose(clip, body, 0)?.position || body.bindPosition;
+  for (const bone of roots) {
     const pose = poses.get(bone.id);
     if (!pose) continue;
-    const locomotionClipId = gameplayAnimationClipId(gameplayLocomotionKind);
-    const locomotionClip = locomotionClipId ? animationState.clips?.[locomotionClipId] : null;
-    const rootAnchor = sampleGameplayClipPose(locomotionClip, bone, 0)?.position || bone.bindPosition;
-    // Gameplay movement owns the horizontal path. Imported walk/run clips can
-    // contain small X/Z root offsets that otherwise make W visibly wander or
-    // zig-zag even though the gameplay direction itself is perfectly straight.
-    pose.position.x = rootAnchor.x + gameplayCharacterOffset.x;
-    pose.position.z = rootAnchor.z + gameplayCharacterOffset.z;
+    const relative = pose.position.clone().sub(authoredPivot).applyQuaternion(characterYaw);
+    pose.position.x = rootAnchor.x + gameplayCharacterOffset.x + relative.x;
+    pose.position.z = rootAnchor.z + gameplayCharacterOffset.z + relative.z;
     pose.position.y += gameplayCharacterOffset.y + gameplayJumpHeight;
     // Steering is a world-space heading, while the clip's forward sprint lean
     // is local to the character. Adding Euler Y directly after an X pitch can
@@ -756,12 +817,15 @@ function updateGameplayPreview(deltaSeconds) {
   if (gameplayKeys.has("KeyS")) movement.sub(forward);
   if (gameplayKeys.has("KeyD")) movement.add(right);
   if (gameplayKeys.has("KeyA")) movement.sub(right);
-  const running = gameplayKeys.has("ShiftLeft") || gameplayKeys.has("ShiftRight");
+  const running = (gameplayKeys.has("ShiftLeft") || gameplayKeys.has("ShiftRight")) && !!gameplayAnimationClipId("run");
   const offensiveActionActive = ["slash", "thrust"].includes(gameplayUpperBodyAction?.kind);
-  if (gameplayMouseButtons.has(2) && !offensiveActionActive) {
+  if (gameplayMouseButtons.has(2) && !offensiveActionActive && !gameplayAimClipId("idle")) {
     if (gameplayUpperBodyAction?.kind !== "shieldBlock") startGameplayUpperBodyAction("shieldBlock", { held: true });
   }
+  const lowKind = movement.lengthSq() ? "sneak" : "hunker";
+  const sneaking = gameplayKeys.has("KeyX") && !!gameplayAnimationClipId(lowKind);
   if (jumping) setGameplayCharacterAnimation("jump");
+  else if (sneaking) setGameplayCharacterAnimation(lowKind);
   else if (movement.lengthSq()) setGameplayCharacterAnimation(running ? "run" : "walk");
   else setGameplayCharacterAnimation("idle");
   const moving = movement.lengthSq() > 0;
@@ -772,7 +836,7 @@ function updateGameplayPreview(deltaSeconds) {
     const matchedSpeed = gameplayStrideSyncEnabled() ? gameplayClipStrideSpeed(running ? "run" : "walk") : 0;
     const legacySpeed = Math.max(.35, worldSize * .055) * gaitSpeed;
     const speed = Math.max(.01, matchedSpeed || legacySpeed) * gameplaySpeedMultiplier;
-    const step = direction.multiplyScalar(speed * deltaSeconds);
+    const step = direction.multiplyScalar(speed * (sneaking ? .46 : 1) * deltaSeconds);
     const nextOffset = gameplayCharacterOffset.clone().add(step);
     if (!gameplayMovementBlocked(nextOffset)) gameplayCharacterOffset.copy(nextOffset);
     syncGameplayFollowCamera();
@@ -835,7 +899,9 @@ function renderGameplayPreview() {
   const visibility = helpers.map(helper => helper.visible);
   helpers.forEach(helper => { helper.visible = false; });
   const stowedEquipment = applyGameplayCrawlEquipmentStow();
+  drawGameplayFlash();
   gameplayRenderer.render(scene, gameplayCamera);
+  gameplayFlash?.removeFromParent();
   for (const { object, position, quaternion } of stowedEquipment) {
     object.position.copy(position);
     object.quaternion.copy(quaternion);
@@ -3007,7 +3073,7 @@ window.addEventListener("keydown", event => {
       updateGameplayArenaStatus("Camera centered on the fitted head line");
       return;
     }
-    if (!editingText && ["KeyW", "KeyA", "KeyS", "KeyD", "KeyF", "KeyB", "Space", "ShiftLeft", "ShiftRight"].includes(event.code)) {
+    if (!editingText && ["KeyW", "KeyA", "KeyS", "KeyD", "KeyX", "KeyF", "KeyB", "Space", "ShiftLeft", "ShiftRight"].includes(event.code)) {
       event.preventDefault();
       if (!gameplayCameraLocked) return;
       if (event.code === "Space" && !event.repeat) startGameplayJump();
@@ -3196,19 +3262,19 @@ gameplayCanvas?.addEventListener("click", () => {
   // Once control is active this click belongs to combat. Clearing the key set
   // here used to release a held W whenever the player attacked.
   if (document.pointerLockElement === gameplayCanvas) return;
-  gameplayKeys.clear();
-  gameplayMouseButtons.clear();
   gameplayCameraLocked = true;
   syncGameplayFollowCamera();
   updateGameplayArenaStatus();
-  gameplayCanvas.requestPointerLock?.();
+  gameplayCanvas.focus({ preventScroll: true });
+  gameplayCanvas.requestPointerLock?.()?.catch?.(() => updateGameplayArenaStatus("Keyboard controls active · Drag in the view to steer"));
 });
 gameplayCanvas?.addEventListener("mousedown", event => {
-  if (!gameplayPreviewVisible() || document.pointerLockElement !== gameplayCanvas) return;
+  if (!gameplayPreviewVisible() || gameplayPlaybackPaused || !gameplayCameraLocked) return;
   event.preventDefault();
   gameplayMouseButtons.add(event.button);
+  if (event.button === 0 && gameplayAimClipId("idle")) { startGameplayFlash(); return; }
   if (event.button === 0) startGameplayUpperBodyAction("slash", { held: true });
-  if (event.button === 2) startGameplayUpperBodyAction("shieldBlock", { held: true });
+  if (event.button === 2 && !gameplayAimClipId("idle")) startGameplayUpperBodyAction("shieldBlock", { held: true });
 });
 window.addEventListener("mouseup", event => {
   gameplayMouseButtons.delete(event.button);
@@ -3228,7 +3294,8 @@ gameplayCanvas?.addEventListener("wheel", event => {
   updateGameplayHint();
 }, { passive: false });
 document.addEventListener("mousemove", event => {
-  if (!gameplayPreviewVisible() || document.pointerLockElement !== gameplayCanvas || !gameplayCameraLocked) return;
+  if (!gameplayPreviewVisible() || gameplayPlaybackPaused || !gameplayCameraLocked) return;
+  if (document.pointerLockElement !== gameplayCanvas && (event.target !== gameplayCanvas || !event.buttons)) return;
   // Normal mouse movement steers in the same direction as the pointer. Holding
   // middle mouse instead orbits the camera independently around the centered
   // character, allowing front/side inspection without changing its facing.
@@ -3243,6 +3310,9 @@ document.addEventListener("mousemove", event => {
   );
   syncGameplayFollowCamera();
   animationSetFrame(animationState.frame, { render: false, lightweightPanel: true });
+});
+window.addEventListener("blur", () => {
+  if (gameplayPreviewVisible()) releaseGameplayControl();
 });
 document.addEventListener("pointerlockchange", () => {
   if (gameplayPreviewVisible() && document.pointerLockElement !== gameplayCanvas) {
