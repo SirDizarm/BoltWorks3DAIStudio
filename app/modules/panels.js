@@ -852,11 +852,11 @@ function updateGameplayPreview(deltaSeconds) {
   if (moving) {
     const worldSize = sceneBounds().getSize(new THREE.Vector3()).length();
     const direction = movement.normalize();
-    const gaitSpeed = running ? 1.35 : .72;
-    const matchedSpeed = gameplayStrideSyncEnabled() ? gameplayClipStrideSpeed(hasDirectional ? directional : running ? "run" : "walk") : 0;
+    const gaitSpeed = running && !gameplayProne ? 1.35 : .72;
+    const matchedSpeed = gameplayStrideSyncEnabled() ? gameplayClipStrideSpeed(gameplayProne ? "walk" : hasDirectional ? directional : running ? "run" : "walk") : 0;
     const legacySpeed = Math.max(.35, worldSize * .055) * gaitSpeed;
     const speed = Math.max(.01, matchedSpeed || legacySpeed) * gameplaySpeedMultiplier;
-    const step = direction.multiplyScalar(speed * (gameplayProne ? .22 : sneaking && !hasDirectional ? .46 : 1) * deltaSeconds);
+    const step = direction.multiplyScalar(speed * (gameplayProne ? .275 : sneaking && !hasDirectional ? .46 : 1) * deltaSeconds);
     const nextOffset = gameplayCharacterOffset.clone().add(step);
     if (!gameplayMovementBlocked(nextOffset)) gameplayCharacterOffset.copy(nextOffset);
     syncGameplayFollowCamera();
