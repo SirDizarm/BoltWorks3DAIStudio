@@ -161,8 +161,9 @@ if (panelsSource.includes("gameplayCharacterYaw = Math.atan2(direction.x, direct
 if (panelsSource.includes("const crateOffsets") || panelsSource.includes("gameplayArenaGroup.add(target)")) {
   throw new Error("Gameplay Preview must keep its arena clear of collision props and target objects.");
 }
-if (panelsSource.includes('gameplayKeys.has("ControlLeft")') || panelsSource.includes('setGameplayCharacterAnimation(crawling ?')) {
-  throw new Error("Gameplay crawl must remain disabled until its replacement animation is ready.");
+if (!panelsSource.includes('gameplayAnimationClipId("prone") && gameplayAnimationClipId("crawl")')
+    || !panelsSource.includes('setGameplayCharacterAnimation(movement.lengthSq() ? "crawl" : "prone")')) {
+  throw new Error("Gameplay Preview must use authored prone idle and moving clips for the crawl stance.");
 }
 if (!panelsSource.includes('["KeyF", "KeyB"].includes(event.code)')
     || !panelsSource.includes("is reserved for a future spell animation")) {

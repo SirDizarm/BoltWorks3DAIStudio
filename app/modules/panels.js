@@ -227,6 +227,7 @@ function syncGameplayFollowCamera() {
   if (!gameplayRenderer) return;
   if (gameplayCameraLocked) gameplayYaw = gameplayCharacterYaw + Math.PI + gameplayCameraOrbitOffset;
   const target = gameplayCameraTargetBase.clone().add(gameplayCharacterOffset);
+  if (gameplayProne) target.y = gameplayCharacterOffset.y + (target.y - gameplayCharacterOffset.y) * .32;
   target.y += gameplayJumpHeight;
   const horizontal = Math.cos(gameplayPitch) * gameplayFollowDistance;
   gameplayCamera.position.set(
@@ -236,6 +237,8 @@ function syncGameplayFollowCamera() {
   );
   gameplayCamera.lookAt(target);
 }
+
+let gameplayProne = false;
 
 function gameplayAimClipId(kind) {
   const name = `aim ${kind}`;
@@ -251,7 +254,7 @@ function updateGameplayHint() {
   const actions = gameplayAimClipId("idle") ? "Hold right mouse to aim · Left click for muzzle flash" : "Left click slash · Right click shield block";
   const speedLabel = `${gameplaySpeedMultiplier.toFixed(2).replace(/\.?0+$/, "") || "1"}x`;
   els.gameplayHintText.textContent =
-    `Press Play to control · Mouse steer · Middle mouse orbit · C centers camera · WASD move · Shift run · Space jump${stance} · ${actions} · B/F reserved for spells · Preview Tools: optional systems/look direction · Scroll: speed ${speedLabel} · Esc releases control`;
+    `Press Play to control · Mouse steer · Middle mouse orbit · C centers camera · WASD move · Shift run · Space jump${stance}${gameplayAnimationClipId("prone") ? " · Tap Ctrl for prone" : ""} · ${actions} · B/F reserved for spells · Preview Tools: optional systems/look direction · Scroll: speed ${speedLabel} · Esc releases control`;
 }
 
 function updateGameplayArenaStatus(message = "") {
@@ -453,7 +456,7 @@ function gameplayAnimationClipId(kind) {
     const aimed = gameplayAimClipId(kind);
     if (aimed) return aimed;
   }
-  if (["strafe left", "strafe right", "backward", "sneak left", "sneak right", "sneak backward"].includes(kind)) {
+  if (/^(sneak )?(forward|backward) (left|right)$/.test(kind) || ["prone", "strafe left", "strafe right", "backward", "sneak left", "sneak right", "sneak backward"].includes(kind)) {
     return Object.entries(animationState.clips || {}).find(([, clip]) => clip.name?.toLowerCase() === kind)?.[0] || null;
   }
   const patterns = {
@@ -462,7 +465,7 @@ function gameplayAnimationClipId(kind) {
     run: [/^run\b/i],
     sneak: [/^sneak\b/i],
     hunker: [/^hunker\b/i],
-    crawl: [/^crawl\b/i, /^sneak\b/i, /crouch/i],
+    crawl: [/^crawl\b/i],
     jump: [/^jump\b/i]
   };
   return Object.entries(animationState.clips || {}).find(([, clip]) =>
@@ -729,6 +732,7 @@ function openGameplayPreview() {
   gameplayCharacterYaw = 0;
   gameplayCameraOrbitOffset = 0;
   gameplayUpperBodyAction = null;
+  gameplayProne = false;
   gameplayLocomotionKind = "idle";
   gameplayLocomotionClock = 0;
   gameplayPlaybackPaused = true;
@@ -760,6 +764,7 @@ function closeGameplayPreview() {
   gameplayCharacterYaw = 0;
   gameplayCameraOrbitOffset = 0;
   gameplayUpperBodyAction = null;
+  gameplayProne = false;
   gameplayLocomotionKind = "idle";
   gameplayPlaybackPaused = true;
   gameplayCameraLocked = false;
@@ -832,8 +837,13 @@ function updateGameplayPreview(deltaSeconds) {
   let directional = null;
   if (longitudinal < 0) directional = sneaking ? "sneak backward" : "backward";
   else if (!longitudinal && sideways) directional = (sneaking ? "sneak " : "strafe ") + (sideways > 0 ? "right" : "left");
+  if (sideways && longitudinal) {
+    const diagonal = (sneaking ? "sneak " : "") + (longitudinal > 0 ? "forward " : "backward ") + (sideways > 0 ? "right" : "left");
+    if (gameplayAnimationClipId(diagonal)) directional = diagonal;
+  }
   const hasDirectional = directional && gameplayAnimationClipId(directional);
   if (jumping) setGameplayCharacterAnimation("jump");
+  else if (gameplayProne) setGameplayCharacterAnimation(movement.lengthSq() ? "crawl" : "prone");
   else if (hasDirectional) setGameplayCharacterAnimation(directional);
   else if (sneaking) setGameplayCharacterAnimation(lowKind);
   else if (movement.lengthSq()) setGameplayCharacterAnimation(running ? "run" : "walk");
@@ -846,7 +856,7 @@ function updateGameplayPreview(deltaSeconds) {
     const matchedSpeed = gameplayStrideSyncEnabled() ? gameplayClipStrideSpeed(hasDirectional ? directional : running ? "run" : "walk") : 0;
     const legacySpeed = Math.max(.35, worldSize * .055) * gaitSpeed;
     const speed = Math.max(.01, matchedSpeed || legacySpeed) * gameplaySpeedMultiplier;
-    const step = direction.multiplyScalar(speed * (sneaking && !hasDirectional ? .46 : 1) * deltaSeconds);
+    const step = direction.multiplyScalar(speed * (gameplayProne ? .22 : sneaking && !hasDirectional ? .46 : 1) * deltaSeconds);
     const nextOffset = gameplayCharacterOffset.clone().add(step);
     if (!gameplayMovementBlocked(nextOffset)) gameplayCharacterOffset.copy(nextOffset);
     syncGameplayFollowCamera();
@@ -3074,7 +3084,10 @@ window.addEventListener("keydown", event => {
     }
     if (!editingText && ["ControlLeft", "ControlRight"].includes(event.code)) {
       event.preventDefault();
-      if (!event.repeat) updateGameplayArenaStatus("Crawl is disabled until its replacement animation is ready");
+      if (!event.repeat && gameplayCameraLocked && !gameplayPlaybackPaused && gameplayAnimationClipId("prone") && gameplayAnimationClipId("crawl")) {
+        gameplayProne = !gameplayProne;
+        updateGameplayArenaStatus(gameplayProne ? "Prone" : "Standing");
+      }
       return;
     }
     if (!editingText && event.code === "KeyC") {
@@ -3086,7 +3099,7 @@ window.addEventListener("keydown", event => {
     if (!editingText && ["KeyW", "KeyA", "KeyS", "KeyD", "KeyX", "KeyF", "KeyB", "Space", "ShiftLeft", "ShiftRight"].includes(event.code)) {
       event.preventDefault();
       if (!gameplayCameraLocked) return;
-      if (event.code === "Space" && !event.repeat) startGameplayJump();
+      if (event.code === "Space" && !event.repeat && !gameplayProne) startGameplayJump();
       else if (["KeyF", "KeyB"].includes(event.code) && !event.repeat) updateGameplayArenaStatus(`${event.code === "KeyF" ? "F" : "B"} is reserved for a future spell animation`);
       gameplayKeys.add(event.code);
       return;
