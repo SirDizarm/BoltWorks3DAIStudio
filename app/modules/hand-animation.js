@@ -1,16 +1,17 @@
 function openHandAnimation() {
   const workspaceScene=scene;
   const source = activeSkinRuntime;
-  const clipId = animationState.activeClipId;
-  const sourceClip = animationState.clips[clipId];
-  const tracks = structuredClone(animationState.keys);
+  let clipId = animationState.activeClipId;
+  let sourceClip = animationState.clips[clipId];
+  let tracks = animationState.keys, fps = animationState.fps;
+  const sortedTracks = new Map();
   const draft = new Map();
   const dialog = document.createElement('dialog');
   dialog.className = 'hand-animation-dialog';
-  dialog.setAttribute('aria-label', 'Hand Animation');
-  dialog.innerHTML = `<h2>Hand Animation</h2>
-    <p class="hand-clip"></p>
-    <label>Isolate arm, hand or part <select data-root></select></label>
+  dialog.setAttribute('aria-label', 'Part Animation');
+  dialog.innerHTML = `<h2>Part Animation</h2>
+    <label>Animation <select data-clip></select></label>
+    <label>Isolate part <select data-root></select></label>
     <div class="hand-stage"></div>
     <label>Animate joint <select data-joint></select></label>
     <div data-fitting hidden><label>Parent joint <select data-parent></select></label> <button data-bind>Bind part at pivot</button></div>
@@ -20,7 +21,9 @@ function openHandAnimation() {
     <p data-status role="status"></p>`;
   document.body.append(dialog);
   const get = selector => dialog.querySelector(selector);
-  get('.hand-clip').textContent = 'Editing ' + (sourceClip?.name || clipId || 'Hand motion') + '. Rotating a joint adds a key at the current frame.';
+  const clipSelect=get('[data-clip]');
+  for(const [id,clip] of Object.entries(animationState.clips))clipSelect.add(new Option(clip.name || id,id));
+  clipSelect.value=clipId;
   const rootSelect = get('[data-root]'), jointSelect = get('[data-joint]'), slider = get('[data-frame]');
   slider.max = animationState.end;
   slider.value = animationState.frame;
@@ -71,7 +74,22 @@ function openHandAnimation() {
   const preview = new THREE.WebGLRenderer({antialias:true});
   const stage = get('.hand-stage'); stage.append(preview.domElement);
   const orbit = new OrbitControls(camera,preview.domElement);
+  orbit.enablePan=false;
   const filtered = [];
+  const visibleVertices=new Map(), bounds=new THREE.Box3(), vertex=new THREE.Vector3(), offset=new THREE.Vector3();
+  function followPart() {
+    bounds.makeEmpty();
+    for(const [mesh,vertices] of visibleVertices){
+      mesh.updateWorldMatrix(true,false);
+      for(const v of vertices)bounds.expandByPoint(mesh.localToWorld(mesh.getVertexPosition(v,vertex)));
+    }
+    for(const {copy} of rigidParts.values())if(copy.visible)bounds.expandByObject(copy);
+    if(bounds.isEmpty())return;
+    bounds.getCenter(offset).sub(orbit.target);
+    camera.position.add(offset);
+    orbit.target.add(offset);
+    orbit.update();
+  }
   let raf = 0, playing = false, startTime = 0;
   const axisInputs = ['X','Y','Z'].map((axis,i) => {
     const label = document.createElement('label'), input = document.createElement('input');
@@ -85,16 +103,21 @@ function openHandAnimation() {
       key.rotation[i] = THREE.MathUtils.degToRad(input.valueAsNumber);
       if (!draft.has(id)) draft.set(id,new Map());
       draft.get(id).set(frame,key);
-      rootSelect.disabled = true; get('[data-apply]').disabled = false;
+      sortedTracks.delete(id);
+      clipSelect.disabled = rootSelect.disabled = true; get('[data-apply]').disabled = false;
       pose();
     };
     return input;
   });
   function sample(id,frame) {
     const bone = boneById(id);
-    const keys = new Map((tracks[id] || []).map(k => [k.frame,k]));
+    let sorted=sortedTracks.get(id);
+    if(!sorted){
+      const keys = new Map((tracks[id] || []).map(k => [k.frame,k]));
     for (const [f,k] of draft.get(id) || []) keys.set(f,k);
-    const sorted = [...keys.values()].sort((a,b) => a.frame-b.frame);
+      sorted = [...keys.values()].sort((a,b) => a.frame-b.frame);
+      sortedTracks.set(id,sorted);
+    }
     if (!sorted.length) return {frame,position:bone.bindPosition.toArray(),rotation:bone.bindRotation.toArray().slice(0,3)};
     const hi = sorted.find(k => k.frame >= frame) || sorted.at(-1);
     const lo = sorted.findLast(k => k.frame <= frame) || sorted[0];
@@ -106,8 +129,7 @@ function openHandAnimation() {
     return key;
   }
   const bonesById=new Map(bones.map(b=>[b.id,b]));
-  function pose() {
-    const frame = Number(slider.value);
+  function pose(frame=Number(slider.value)) {
     const poses = new Map(bones.map(b => [b.id,sample(b.id,frame)]));
     if(skins.length)applySkinnedPose(poses,{...runtime,bones:bones.filter(b=>threeBones.has(b.id))});
     const channels=new Map([...poses].map(([id,k])=>[id,{position:new THREE.Vector3(...k.position),rotation:new THREE.Vector3(...k.rotation)}]));
@@ -125,7 +147,8 @@ function openHandAnimation() {
     }
     const key = poses.get(jointSelect.value);
     axisInputs.forEach((input,i) => { if (key) input.value = THREE.MathUtils.radToDeg(key.rotation[i]).toFixed(1); });
-    get('[data-frame-label]').textContent = frame;
+    get('[data-frame-label]').textContent = Math.floor(frame);
+    followPart();
   }
   function isolate() {
     const branch = new Set([rootSelect.value]);
@@ -137,6 +160,7 @@ function openHandAnimation() {
     jointSelect.replaceChildren(...bones.filter(b => branch.has(b.id)).map(b => new Option(b.name || b.id,b.id)));
     filtered.splice(0).forEach(g => g.dispose());
     clone.traverse(o => {if(o.isMesh && !o.isSkinnedMesh) o.visible=false;});
+    visibleVertices.clear();
     pose();
     const box = new THREE.Box3(), point = new THREE.Vector3();
     for (const mesh of skins) {
@@ -160,7 +184,8 @@ function openHandAnimation() {
       }
       geometry.setIndex(faces); filtered.push(geometry); mesh.geometry=geometry;mesh.visible=faces.length>0;
       mesh.frustumCulled=false;
-      for(const v of new Set(faces)) box.expandByPoint(mesh.localToWorld(mesh.getVertexPosition(v,point)));
+      visibleVertices.set(mesh,new Set(faces));
+      for(const v of visibleVertices.get(mesh)) box.expandByPoint(mesh.localToWorld(mesh.getVertexPosition(v,point)));
     }
     const part=partOptions.get(rootSelect.value);
     const checked=rootSelect.value==="checked-parts";
@@ -173,7 +198,7 @@ function openHandAnimation() {
     pivot.visible=!!part;
     const empty=box.isEmpty();
     axisInputs.forEach(input => input.disabled=empty || !jointSelect.value);
-    get('[data-status]').textContent=empty?(rootSelect.length?'Choose a joint or a mesh part with visible geometry.':'Open a model to inspect its arm or hand.') : part?'Double-click the part to place its joint pivot, then bind it.':'Drag to orbit. Scroll to zoom.';
+    get('[data-status]').textContent=empty?(rootSelect.length?'Choose a joint or a mesh part with visible geometry.':'Open a model to inspect a part.') : part?'Double-click the part to place its joint pivot, then bind it.':'Drag to orbit. Scroll to zoom.';
     if (!empty) {
       box.getCenter(orbit.target);
       const size=Math.max(.005,box.getSize(point).length());
@@ -196,7 +221,7 @@ function openHandAnimation() {
     if(!mesh || !objects.includes(mesh) || mesh.userData.locked || bindings.has(mesh))return;
     // BWS stores rigid bindings in workspace coordinates. Preserve a nested
     // mesh's world transform when promoting it to an independent rigged part.
-    recordHistory("Bind hand part");
+    recordHistory("Bind model part");
     if(mesh.parent!==workspaceScene)workspaceScene.attach(mesh);
     const worldPivot=pivot.position.clone();
     const parent=boneById(parentSelect.value);
@@ -217,16 +242,32 @@ function openHandAnimation() {
     bonesGlued=true;selectedBoneId=b.id;updateAll();rebuildBoneVisuals();syncBonePanel();updateAnimationPanel();
     dialog.close();openHandAnimation();
   };
-  rootSelect.onchange=isolate; slider.oninput=pose; jointSelect.onchange=pose;
+  function restartClock(){startTime=performance.now()-Number(slider.value)*1000/fps;}
+  clipSelect.onchange=()=>{
+    sortedTracks.clear();
+    clipId=clipSelect.value;
+    sourceClip=animationState.clips[clipId];
+    const active=clipId===animationState.activeClipId;
+    tracks=active ? animationState.keys : sourceClip.keys || {};
+    fps=active ? animationState.fps : Math.max(1,Number(sourceClip.fps)||24);
+    slider.max=active ? animationState.end : sourceClip.end ?? 48;
+    slider.value=0;
+    restartClock();
+    pose();
+  };
+  rootSelect.onchange=isolate;
+  slider.oninput=()=>{restartClock();pose();};
+  jointSelect.onchange=()=>pose();
   get('[data-play]').onclick=()=>{
     playing=!playing;get('[data-play]').textContent=playing?'Pause':'Play';
-    startTime=performance.now()-Number(slider.value)*1000/animationState.fps;
+    restartClock();
   };
   get('[data-apply]').disabled=true;
   get('[data-apply]').onclick=()=>{
-    if (activeSkinRuntime!==source || animationState.clips[clipId]!==sourceClip || animationState.activeClipId!==clipId) {
-      get('[data-status]').textContent='The source clip changed. Close and reopen Hand Animation.';return;
+    if (activeSkinRuntime!==source || animationState.clips[clipId]!==sourceClip) {
+      get('[data-status]').textContent='The source clip changed. Close and reopen Part Animation.';return;
     }
+    if(animationState.activeClipId!==clipId)setActiveAnimationClip(clipId);
     recordBoneHistory('Attach part animation');
     for(const [id,edits] of draft) {
       const keys=new Map((animationState.keys[id]||[]).map(k=>[k.frame,k]));
@@ -252,8 +293,9 @@ function openHandAnimation() {
       preview.setSize(w,h,false);camera.aspect=w/Math.max(1,h);camera.updateProjectionMatrix();
     }
     if(playing) {
-      const f=Math.floor((t-startTime)*animationState.fps/1000)%(Number(slider.max)+1);
-      if(f!==Number(slider.value)){slider.value=f;pose();}
+      const frame=Math.max(0,(t-startTime)*fps/1000)%(Number(slider.max)+1);
+      slider.value=Math.floor(frame);
+      pose(Math.min(frame,Number(slider.max)));
     }
     preview.render(previewScene,camera);raf=requestAnimationFrame(render);
   }
