@@ -2022,7 +2022,7 @@ function authoredGltfClips(entries, copies) {
   });
 }
 
-async function exportFullModelGltf({ binary = true, mode = "preserved" } = {}) {
+async function exportFullModelGltf({ binary = true, mode = "preserved", propagateError = false } = {}) {
   const exportRoot = new THREE.Group();
   exportRoot.name = gameCharacterSafeName(currentProjectBaseName(), "boltworks-model");
   const roots = [...new Set(objects.filter(object => !object.userData?.editorHelper).map(object => {
@@ -2148,7 +2148,9 @@ async function exportFullModelGltf({ binary = true, mode = "preserved" } = {}) {
     const payload = binary ? exported : createProjectJsonBlob(exported);
     downloadBlob(fileName, new Blob([payload], { type: binary ? "model/gltf-binary" : "model/gltf+json" }));
     log(`Exported ${fileName} as a standard full-model ${binary ? "GLB" : "self-contained glTF"}. No game-engine layer masks or character manifest were added.`);
+    return fileName;
   } catch (error) {
+    if(propagateError) throw error;
     if (error.name === "AbortError") return;
     console.error(error);
     log(`Full Model ${binary ? "GLB" : "glTF"} export failed: ${error?.message || error}`);
@@ -4494,10 +4496,10 @@ function loadShotImage(dataUrl) {
   });
 }
 
-async function saveQaSheet({ download = true } = {}) {
+async function saveQaSheet({ download = true, autoFrame = false } = {}) {
   const prefix = currentProjectBaseName();
   await waitForSceneTextures();
-  const shots = ["front", "back", "left", "right", "top", "iso"].map(view => captureView(view, { download: false, prefix }));
+  const shots = ["front", "back", "left", "right", "top", "iso"].map(view => captureView(view, { download: false, prefix, ...(autoFrame ? { useCurrentZoom: false, outputWidth: 640, outputHeight: 420 } : {}) }));
   const hasReference = typeof referenceImageState.dataUrl === "string" && referenceImageState.dataUrl.startsWith("data:image/");
   if (hasReference) shots.push(await captureReferenceImage({ download: false, prefix }));
   const images = await Promise.all(shots.map(shot => loadShotImage(shot.dataUrl)));
@@ -4536,8 +4538,8 @@ async function saveQaSheet({ download = true } = {}) {
   });
   return { fileName, width: sheet.width, height: sheet.height, dataUrl, shots };
 }
-window.BwsCaptureQaSheetImage = async () => {
-  const { fileName, width, height, dataUrl } = await saveQaSheet({ download: false });
+window.BwsCaptureQaSheetImage = async ({ autoFrame = false } = {}) => {
+  const { fileName, width, height, dataUrl } = await saveQaSheet({ download: false, autoFrame });
   return { fileName, width, height, dataUrl };
 };
 

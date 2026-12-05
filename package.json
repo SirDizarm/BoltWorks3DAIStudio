@@ -1,6 +1,6 @@
 {
   "name": "boltworks-3d-ai-studio",
-  "version": "50.0.79",
+  "version": "50.0.87",
   "private": true,
   "type": "module",
   "scripts": {
@@ -30,3 +30,4 @@
     "esbuild": "^0.28.1"
   }
 }
+

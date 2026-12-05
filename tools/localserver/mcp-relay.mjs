@@ -1,3 +1,4 @@
+import { sculptTools } from "../../app/ai-tool-catalog.mjs";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 const JSON_TYPE = "application/json; charset=utf-8";
@@ -9,8 +10,12 @@ const WORK_SESSION_METHODS = new Set([
   "work_session.stop"
 ]);
 const READ_ONLY_COMMAND_METHODS = new Set([
+  ...sculptTools.filter(tool=>tool.access==="read").map(tool=>tool.name),
+  "operations.get",
+  "connection.get",
   "capabilities.get",
   "scene.get",
+  "qa.capture",
   "selection.get",
   "audit.get",
   "work_session.get"

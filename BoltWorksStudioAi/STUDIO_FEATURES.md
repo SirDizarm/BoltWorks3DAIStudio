@@ -1,5 +1,13 @@
 # Current Studio Features
 
+## Automatic framing for MCP QA (50.0.65)
+
+MCP QA captures fit the model independently of the user's current orbit zoom and render each view directly at the QA cell's 640×420 aspect. This avoids a small distant object or tall-canvas letterboxing hiding defects from an automated reviewer. Normal manual QA exports preserve their previous zoom behavior; callers can opt into `BwsCaptureQaSheetImage({autoFrame:true})`. Capture restores the editor's camera/renderer state afterward.
+
+## Local MCP QA capture (50.0.64)
+
+The local `bws_capture_qa_sheet` tool exposes the existing Front/Back/Left/Right/Top/Iso renderer as a read-only PNG response for local AI clients. It waits for textures, returns the captured scene revision, and rejects stale/concurrently changed scenes. No geometry is modified and no browser download is triggered. Timed AI mutation sessions remain server-authoritative; capture does not extend them. See MCP_SETUP.md and UPDATE-50.0.64.md.
+
 This is the practical feature reference for AI clients working in BoltWorks 3D
 AI Studio. Update this document whenever a visible tool or exporter behavior is
 added or changed. The project-format and authoring documents remain the format
@@ -318,3 +326,21 @@ After a material geometry, UV, texture, orientation, or tile-export change:
 5. when relevant, inspect the generated tile sheet at its intended Unity scale.
 
 Do not claim an asset or exporter is complete without current visual evidence.
+
+## Measured cross-section meshes (50.0.80)
+
+Use `bws_create_objects` with `sectionMesh` to model a part from measured profiles. Each ring has a local height, full width and full depth. Supply rings from bottom to top. Optional X and Z offsets bend the centerline. Rotate the whole object for horizontal parts. The editor builds indexed triangles with wraparound UVs, smooth side normals and optional flat ends. Group related objects when building a multipart model. The resulting project stores ordinary editable mesh geometry.
+
+Example tool arguments for a tapered sleeve with two open ends:
+
+```json
+{"objects":[{"name":"Sleeve","sectionMesh":{"capped":false,"sections":[{"y":0,"width":0.10,"depth":0.09},{"y":0.15,"x":0.02,"width":0.13,"depth":0.11},{"y":0.30,"width":0.16,"depth":0.14}]}}]}
+```
+
+## Reference Parts (50.0.81)
+
+The Reference Parts toolbar command builds a group of textured meshes from an image and a JSON recipe. Connected AI clients can submit the same work with `bws_build_reference_parts`. The editor handles transparent or color-keyed outline tracing, measured cross sections, local surface relief, rear-view registration, texture baking, shared placement and undo. See [the authoring example](BWS_AI_TOOL_REFERENCE.md#build-textured-reference-parts-in-bws-50081).
+
+### Armor panels and detachable markings
+
+Reference Parts supports chamfered hard-surface shells with front, side and rear textures. Colored artwork can become a separate extruded mesh, with matching pixels removed from the shell atlas. This lets eyes, badges and lettering be selected, hidden or recolored independently. See the [reference parts tool contract](BWS_AI_TOOL_REFERENCE.md#hard-surface-reference-parts-and-separate-markings).

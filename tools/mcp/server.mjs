@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { editorTools } from "../../app/ai-tool-catalog.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
@@ -78,6 +79,14 @@ const createObjectSpec = z.object({
   pivot: vector3.nullable().optional(),
   playerAvatar: z.boolean().optional(),
   playerHeadOffset: vector3.nullable().optional(),
+  sectionMesh: z.object({
+    sections: z.array(z.object({
+      y: z.number(), width: z.number().positive(), depth: z.number().positive(),
+      x: z.number().optional(), z: z.number().optional()
+    }).strict()).min(2).max(64),
+    segments: z.number().int().min(3).max(64).optional(),
+    capped: z.boolean().optional()
+  }).strict().optional().describe("Generate a UV-mapped mesh from elliptical cross sections in ascending local Y. Width and depth are full diameters. Optional x/z shift each ring center. Rotate the object to orient the part."),
   geometry: jsonObject.optional()
 }).strict().describe(
   "One editable BoltWorks object. Example: {\"shape\":\"cylinder\",\"name\":\"Body\",\"position\":[0,1,0],\"rotation\":[0,0,0],\"scale\":[1,2,1],\"color\":\"#40C7A5\"}."
@@ -95,7 +104,13 @@ function structuredResult(result) {
   return { result };
 }
 
-function formatResult(result) {
+function formatResult(result,method) {
+  if(method==="qa.capture" || method.startsWith("bws_sculpt_") && result?.artifact){
+    const {dataUrl,artifact,...metadata}=result;
+    const data=artifact?.base64 || (dataUrl?.startsWith("data:image/png;base64,") && dataUrl.slice(22));
+    if(!data)throw new Error("BWS did not return a PNG capture.");
+    return {content:[{type:"image",mimeType:"image/png",data}],structuredContent:dataUrl ? result : metadata};
+  }
   const structuredContent = structuredResult(result);
   return {
     content: [{ type: "text", text: JSON.stringify(structuredContent, null, 2) }],
@@ -114,7 +129,7 @@ function toolFailure(error) {
 function registerRelayTool(server, name, config, method, buildParams = (args) => args) {
   server.registerTool(name, config, async (args) => {
     try {
-      return formatResult(await runHostCommand(method, buildParams(args)));
+      return formatResult(await runHostCommand(method, buildParams(args)), method);
     } catch (error) {
       return toolFailure(error);
     }
@@ -236,7 +251,7 @@ async function createServer() {
     "bws_create_objects",
     {
       title: "Create BoltWorks objects",
-      description: "Create one or more editable scene objects. Pass one object with an objects array; each item uses shape, position [x,y,z], rotation in degrees, scale [x,y,z], and color #RRGGBB. Primitive dimensions are controlled only by scale: never send height/radius/radiusTop/baseColor. Inspect capabilities and the scene first; include expectedRevision for safe collaborative writes.",
+      description: "Create one or more editable scene objects. Pass one object with an objects array; each item uses shape, position [x,y,z], rotation in degrees, scale [x,y,z], and color #RRGGBB. For measured parts such as sleeves and boots, supply sectionMesh to generate editable geometry in BWS. Primitive dimensions are controlled only by scale: never send height/radius/radiusTop/baseColor. Inspect capabilities and the scene first; include expectedRevision for safe collaborative writes.",
       inputSchema: z.object({
         objects: z.array(createObjectSpec).min(1).max(MAX_OBJECTS_PER_CALL).describe("Editable objects to create. This field must be an array inside the tool argument object, not a top-level array."),
         expectedRevision
@@ -245,6 +260,38 @@ async function createServer() {
     },
     "objects.create"
   );
+
+  registerRelayTool(server, "bws_build_reference_parts", {
+    title: "Build textured reference parts in BWS",
+    description: "Build an editable multipart model directly in the connected editor. Supply an image and a recipe. For isolated silhouettes use trace with box [left,top,width,height] and optional RGB background. For overlapping objects give sections {x,y,width,depth,z?,back?:[x,y,width]} bottom to top (axis y) or left to right (axis x). All measurements are pixels. Use profile armor for chamfered flat panels and side:[x,y,width] on each vertical section for a left-facing side reference. Each part requires a material swatch [left,top,width,height]. Add details [x,y,radiusX,radiusY,depthOffset] for local relief. For separately selectable eyes or logos, use a marking part with box, rgb, tolerance, anchor, z, depth, back. Optional recipe.cleanMasks replace matching base pixels with fill RGB. Use textureMode source for native source-pixel panel textures. Set refresh true with exact part IDs to update existing shells and retain their bindings.",
+    inputSchema: z.object({
+      imagePath:z.string().trim().min(1).optional(), imageBase64:z.string().optional(),
+      recipe:z.object({textureMode:z.enum(["source","blended"]).optional(),refresh:z.boolean().optional(),origin:z.tuple([z.number(),z.number()]),pixelsPerUnit:z.number().positive(),cleanMasks:z.array(jsonObject).max(64).optional(),textureSize:z.union([z.literal(128),z.literal(256),z.literal(512),z.literal(1024)]).optional(),parts:z.array(jsonObject).min(1).max(64)}),
+      expectedRevision
+    }),
+    annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false}
+  }, "referenceParts.create", ({imagePath,imageBase64,recipe,expectedRevision})=>{
+    if (!imagePath && !imageBase64) throw new Error("Provide imagePath or imageBase64.");
+    return {imageDataUrl:imagePath ? referenceImageFileToDataUrl(imagePath) : imageBase64,recipe,expectedRevision};
+  });
+
+  registerRelayTool(server,"bws_author_model",{
+    title:"Author editable components, bindings and motion",
+    description:"Use world units. solidMaterial: ids, color, roughness and materialRule. offsetChains: moves [{bone,offset:[x,y,z]}] relocate rigid descendants, bindings and animation keys. components: parts of kind plate (outline XY, depth) or link (start,end,width), with normal object placement fields. openRings: ids of cylinders, innerRatio. fitSurface: id, supportId, outward world direction and positive relief thickness. rig: parent-first bones {id,parentId?,position,tail,parts:[exact IDs]} for an unrigged scene. clip: new id,name,end,fps,poses [{frame,bones:{boneId:{rotation:[XYZ degrees],offset:[x,y,z]}}}]. A pose can include reaches:[{upper,lower,target,pole}] for two-link IK and curls:[{chain,axis,degrees}] for linked finger bends.",
+    inputSchema:z.object({operation:z.enum(["solidMaterial","offsetChains","components","openRings","fitSurface","rig","clip"]),recipe:jsonObject,expectedRevision})
+  },"model.author");
+  registerRelayTool(server,"bws_download_model",{
+    title:"Download the editable project or a textured GLB from the editor",
+    description:"Starts a local browser download. model is static, current and all include timeline animation.",
+    inputSchema:z.object({format:z.enum(["project","model","current","all"]),expectedRevision})
+  },"model.download");
+
+  registerRelayTool(server, "bws_capture_qa_sheet", {
+    title: "Capture current six-view model QA sheet",
+    description: "Read-only capture of Front, Back, Left, Right, Top and Iso from the real BWS renderer after textures load. Returns inline PNG image content, the PNG dataUrl and scene revision. Rejects capture if the scene changed. Does not download or modify model geometry.",
+    inputSchema: z.object({ expectedRevision }),
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  }, "qa.capture");
 
   registerRelayTool(
     server,
@@ -391,6 +438,16 @@ async function createServer() {
     "audit.get"
   );
 
+  for(const tool of editorTools){
+    const aliases=["bws_get_connection","bws_set_selection","bws_get_audit","bws_model_qa_sheet"];
+    if(tool.handler.kind!=="sculpt" && !aliases.includes(tool.name))continue;
+    const method=tool.handler.method || (tool.handler.kind==="connection"?"connection.get":tool.name);
+    registerRelayTool(server,tool.name,{
+      description:tool.description,
+      inputSchema:z.object({params:jsonObject.optional(),expectedRevision}),
+      annotations:{readOnlyHint:tool.access==="read",destructiveHint:!!tool.destructive,openWorldHint:false}
+    },method,({params={},expectedRevision})=>({...params,...(expectedRevision===undefined?{}:{expectedRevision})}));
+  }
   return server;
 }
 
@@ -399,3 +456,6 @@ serveStdio(createServer, {
     process.stderr.write(`[BoltWorks MCP] ${error instanceof Error ? error.message : String(error)}\n`);
   }
 });
+
+
+

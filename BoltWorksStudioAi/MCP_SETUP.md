@@ -4,6 +4,8 @@ BoltWorks Studio's MCP server gives an AI client controlled access to the same l
 
 ## What is exposed
 
+Version 50.0.64 adds read-only `bws_capture_qa_sheet({expectedRevision?})`. It captures Front, Back, Left, Right, Top and Iso through the real renderer after textures load, returning PNG dataUrl, dimensions and revision. The call fails if the scene changed before/during capture. Restart the local server and reload the updated editor after installing this version. A long-running client should check the work-session state and scene revision between every model edit and fresh QA capture, and stop on pause/expiry/human-attention signals.
+
 The server provides read tools for capabilities, scene state, selection, the audit log, and the current timed work session; write tools for creating, updating, selecting, and deleting exact object IDs; one-step undo; and a bounded work-session lifecycle. It also exposes the authoring handbook, project schema, work-session guide and schema, minimal project, medieval-house library, and mesh QA codes as MCP resources.
 
 The editor remains the source of truth. Writes can include `expectedRevision`, which prevents an AI from silently overwriting a newer human or AI edit.

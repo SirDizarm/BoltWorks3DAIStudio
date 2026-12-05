@@ -1562,8 +1562,7 @@ function setupSkinnedRig() {
   if (typeof updateGlueButton === "function") updateGlueButton();
 }
 
-function applyImportedSkinnedPose(poses) {
-  const runtime = activeSkinRuntime;
+function applyImportedSkinnedPose(poses, runtime = activeSkinRuntime) {
   runtime.importedRoot.updateMatrixWorld(true);
   // Map order follows the imported scene hierarchy, so parents update before children.
   for (const bone of runtime.bones) {
@@ -1595,9 +1594,9 @@ function applyImportedSkinnedPose(poses) {
   }
 }
 
-function applySkinnedPose(poses) {
-  if (activeSkinRuntime?.nativeRest) return applyImportedSkinnedPose(poses);
-  const { avatar, bones, threeBones, skeleton } = activeSkinRuntime;
+function applySkinnedPose(poses, runtime = activeSkinRuntime) {
+  if (runtime?.nativeRest) return applyImportedSkinnedPose(poses, runtime);
+  const { avatar, bones, threeBones, skeleton } = runtime;
   for (const bone of bones) {
     const threeBone = threeBones.get(bone.id);
     const pose = poses.get(bone.id) || { position: bone.bindPosition, rotation: bone.bindRotation };
@@ -1637,12 +1636,12 @@ function applySkinnedPose(poses) {
 // Resolve standard forward kinematics: every joint keeps a parent-relative
 // rest offset and local rotation channel. A parent carries only its descendant
 // branch, while siblings and every unrelated body branch remain unchanged.
-function poseBoneWithChildren(bone, visited = new Set(), resolved = new Map(), inputPose = new Map(), restFrames = new Map()) {
+function poseBoneWithChildren(bone, visited = new Set(), resolved = new Map(), inputPose = new Map(), restFrames = new Map(), lookup = boneById) {
   if (resolved.has(`${bone.id}:pos`)) return resolved.get(bone.id);
   if (visited.has(bone.id)) return new THREE.Quaternion();
   visited.add(bone.id);
-  const parent = boneById(bone.parentId);
-  if (parent) poseBoneWithChildren(parent, visited, resolved, inputPose, restFrames);
+  const parent = lookup(bone.parentId);
+  if (parent) poseBoneWithChildren(parent, visited, resolved, inputPose, restFrames, lookup);
   const rest = restFrames.get(bone.id) || resolveBoneRestFrame(bone, restFrames, new Set(), false);
   if (!rest) return new THREE.Quaternion();
   const input = inputPose.get(bone.id) || { position: bone.position.clone(), rotation: bone.rotation.clone() };

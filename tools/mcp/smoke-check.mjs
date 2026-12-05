@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { editorTools } from "../../app/ai-tool-catalog.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
@@ -16,16 +17,7 @@ const REQUIRED_TOOLS = [
   "bws_get_work_session",
   "bws_add_session_note",
   "bws_stop_work_session",
-  "bws_get_capabilities",
-  "bws_get_scene",
-  "bws_get_selection",
-  "bws_create_objects",
-  "bws_combine_objects_into_shell",
-  "bws_update_objects",
-  "bws_delete_objects",
-  "bws_select_objects",
-  "bws_undo",
-  "bws_get_audit_log"
+  ...editorTools.map(tool => tool.name)
 ];
 
 async function readRequestJson(request) {
@@ -230,3 +222,4 @@ try {
   await client?.close().catch(() => {});
   await relay.close();
 }
+

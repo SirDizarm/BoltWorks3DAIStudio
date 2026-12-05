@@ -1,3 +1,4 @@
+import { editorTools, sculptTools } from "./ai-tool-catalog.mjs";
 const mcpBridgeVersion = 2;
 const mcpBridgeNextUrl = "/__modeler/mcp/next";
 const mcpBridgePreflightUrl = "/__modeler/mcp/preflight";
@@ -90,6 +91,66 @@ function mcpBridgeNumberArray(value, label, { minLength = 0, multipleOf = 1, int
   });
 }
 
+// Local Y is the section axis. X and Z offsets let the centerline bend.
+function mcpBridgeSectionMesh(profile, label) {
+  mcpBridgeAssertAllowedKeys(profile, new Set(["sections", "segments", "capped"]), label);
+  const { sections, segments = 24, capped = true } = profile;
+  const check = (condition, message) => mcpBridgeAssert(condition, "INVALID_PARAMS", label + ": " + message);
+  check(Array.isArray(sections) && sections.length >= 2 && sections.length <= 64, "provide 2–64 sections");
+  check(Number.isInteger(segments) && segments >= 3 && segments <= 64, "segments must be an integer from 3 to 64");
+  check(typeof capped === "boolean", "capped must be boolean");
+  const positions = [], indices = [], uvs = [], normals = [];
+  const stride = segments + 1;
+  const rings = sections.map((section, i) => {
+    mcpBridgeAssertAllowedKeys(section, new Set(["y", "width", "depth", "x", "z"]), label + ".sections[" + i + "]");
+    const { x = 0, y, z = 0, width, depth } = section;
+    check([x, y, z, width, depth].every(n => Number.isFinite(n) && Math.abs(n) <= 100000), "invalid section dimensions or center");
+    check(width > 0 && depth > 0 && (!i || y > sections[i - 1].y), "dimensions must be positive and heights strictly increasing");
+    return { x, y, z, width, depth };
+  });
+  function vertex(r, i, v, ny = 0) {
+    const angle = (i % segments) * Math.PI * 2 / segments;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    positions.push(r.x + r.width * c / 2, r.y, r.z + r.depth * s / 2);
+    if (ny) uvs.push((1 + c) / 2, (1 + s * ny) / 2);
+    else uvs.push(i / segments, v);
+    normals.push(0, ny, 0);
+  }
+  for (const [j, r] of rings.entries()) {
+    const v = (r.y - rings[0].y) / (rings.at(-1).y - rings[0].y);
+    for (let i = 0; i <= segments; i++) {
+      vertex(r, i, v);
+      if (j && i) {
+        const k = j * stride + i;
+        indices.push(k-stride-1, k-1, k-stride, k-stride, k-1, k);
+      }
+    }
+  }
+  // Cross the local height tangent with the ellipse tangent to light UV seams continuously.
+  for (let j = 0; j < rings.length; j++) {
+    for (let i = 0; i <= segments; i++) {
+      const k = j * stride + i;
+      const lower = new THREE.Vector3().fromArray(positions, (Math.max(0,j-1)*stride+i)*3);
+      const upper = new THREE.Vector3().fromArray(positions, (Math.min(rings.length-1,j+1)*stride+i)*3);
+      const a = i * Math.PI * 2 / segments;
+      upper.sub(lower).cross(new THREE.Vector3(-rings[j].width*Math.sin(a),0,rings[j].depth*Math.cos(a))).normalize().toArray(normals,k*3);
+    }
+  }
+  if (capped) {
+    for (const ny of [-1, 1]) {
+      const r = ny < 0 ? rings[0] : rings.at(-1);
+      const center = positions.length / 3;
+      positions.push(r.x,r.y,r.z); uvs.push(.5,.5); normals.push(0,ny,0);
+      for (let i = 0; i < segments; i++) {
+        vertex(r,i,0,ny);
+        const a = center+1+i, b = center+1+(i+1)%segments;
+        indices.push(center, ny < 0 ? a : b, ny < 0 ? b : a);
+      }
+    }
+  }
+  return { positions, normals, uvs, indices };
+}
+
 const mcpBridgeGeometryKeys = new Set(["positions", "normals", "colors", "uvs", "indices"]);
 
 function mcpBridgeGeometry(value, label) {
@@ -167,7 +228,7 @@ function mcpBridgeUniqueIds(ids, label = "ids", { allowEmpty = false } = {}) {
 const mcpBridgeCreateKeys = new Set([
   "id", "shape", "name", "position", "rotation", "scale", "color", "roughness", "opacity",
   "materialRule", "hidden", "locked", "relativePlacement", "groupId", "groupName", "linkId", "linkColor", "bevel", "depth",
-  "direction", "pivot", "playerAvatar", "playerHeadOffset", "geometry"
+  "direction", "pivot", "playerAvatar", "playerHeadOffset", "geometry", "sectionMesh"
 ]);
 
 const mcpBridgeUpdateKeys = new Set([
@@ -241,6 +302,10 @@ function mcpBridgeValidateCreateSpec(value, index) {
   }
   if (Object.prototype.hasOwnProperty.call(value, "playerHeadOffset")) {
     spec.playerHeadOffset = value.playerHeadOffset === null ? null : mcpBridgeVector(value.playerHeadOffset, `${label}.playerHeadOffset`);
+  }
+  if ("sectionMesh" in value) {
+    mcpBridgeAssert(!("geometry" in value), "INVALID_PARAMS", "Choose sectionMesh or geometry.");
+    spec.geometry = mcpBridgeSectionMesh(value.sectionMesh, label + ".sectionMesh");
   }
   if (Object.prototype.hasOwnProperty.call(value, "geometry")) spec.geometry = mcpBridgeGeometry(value.geometry, `${label}.geometry`);
   return spec;
@@ -367,8 +432,10 @@ function mcpBridgeCapabilitiesResult() {
       "capabilities.get": {},
       "operations.get": { statuses: ["queued", "running", "completed", "failed"] },
       "scene.get": { detail: ["summary", "objects", "project"] },
+      ...Object.fromEntries(sculptTools.map(tool=>[tool.name,{readOnly:tool.access==="read",description:tool.description}])),
+      "qa.capture": { views: ["front", "back", "left", "right", "top", "iso"], maxWidth: 1920, readOnly: true },
       "selection.get": {},
-      "objects.create": { maxBatchSize: mcpBridgeMaxBatchSize, shapes: [...mcpBridgeAllowedShapes], geometry: { maxVertices: mcpBridgeMaxGeometryVertices } },
+      "objects.create": { maxBatchSize: mcpBridgeMaxBatchSize, shapes: [...mcpBridgeAllowedShapes], sectionMesh: { axis: "local Y", sections: "2–64 ascending {y,width,depth,x?,z?}", segments: "3–64", capped: true }, geometry: { maxVertices: mcpBridgeMaxGeometryVertices } },
       "objects.combineShell": {
         minObjects: 1,
         maxBatchSize: mcpBridgeMaxShellBatchSize,
@@ -381,6 +448,9 @@ function mcpBridgeCapabilitiesResult() {
       "objects.update": { maxBatchSize: mcpBridgeMaxBatchSize, exactIdsRequired: true },
       "objects.delete": { maxBatchSize: mcpBridgeMaxBatchSize, exactIdsRequired: true },
       "selection.set": { maxBatchSize: mcpBridgeMaxBatchSize, exactIdsRequired: true },
+      "model.author": { operations:["solidMaterial","offsetChains","components","openRings","fitSurface","rig","clip"], units:"world coordinates, Euler XYZ degrees" },
+      "model.download": { formats:["project","model","current","all"] },
+      "referenceParts.create": { textureMode:["source","blended"], refreshById:true, axes: ["x","y"], maxParts:64, profiles:["round","armor"], inputs:["side-view landmarks for vertical parts","traced or measured sections","material swatch","optional rear landmarks and relief details"], textured:true },
       "referenceMatch.createMesh": {
         sourceModes: ["single", "sheet"],
         maxImageDataUrlLength: mcpBridgeMaxImageDataUrlLength,
@@ -465,7 +535,7 @@ function mcpBridgeCreateObjects(params) {
   mcpBridgeAssertAllowedKeys(params, new Set(["objects", "expectedRevision"]), "params");
   const batch = mcpBridgeBatch(params, "objects");
   const specs = batch.map(mcpBridgeValidateCreateSpec);
-  for (const spec of specs) mcpBridgeAssert(spec.relativePlacement?.relativeTo !== spec.id, "INVALID_PARAMS", `${spec.id} cannot be positioned relative to itself.`);
+  for (const spec of specs) mcpBridgeAssert(!spec.relativePlacement || spec.relativePlacement.relativeTo !== spec.id, "INVALID_PARAMS", `${spec.id} cannot be positioned relative to itself.`);
   const requestedIds = specs.filter(spec => spec.id).map(spec => spec.id);
   mcpBridgeAssert(new Set(requestedIds).size === requestedIds.length, "INVALID_PARAMS", "The batch contains duplicate object IDs.");
   for (const id of requestedIds) {
@@ -762,7 +832,7 @@ function mcpBridgeNormalizeMethod(method) {
 }
 
 function mcpBridgeIsMutation(method) {
-  return ["objects.create", "objects.combineShell", "objects.update", "objects.delete", "selection.set", "undo", "referenceMatch.createMesh"].includes(method);
+  return sculptTools.some(tool=>tool.name===method && tool.access==="edit") || ["objects.create", "objects.combineShell", "objects.update", "objects.delete", "selection.set", "undo", "referenceMatch.createMesh", "referenceParts.create","model.author","model.download"].includes(method);
 }
 
 function mcpBridgeValidateExpectedRevision(command, params, method) {
@@ -814,6 +884,7 @@ function mcpBridgeAuditParams(method, params) {
   if (["objects.combineShell", "objects.delete", "selection.set"].includes(method)) {
     return { count: Array.isArray(params.ids) ? params.ids.length : 0, ids: Array.isArray(params.ids) ? params.ids.slice(0, mcpBridgeMaxBatchSize) : [] };
   }
+  if (method === "referenceParts.create") return { count: params.recipe?.parts?.length || 0 };
   if (method === "referenceMatch.createMesh") {
     // Never write the (potentially multi-MB) base64 image into the audit log.
     const { imageDataUrl, ...rest } = params;
@@ -893,14 +964,32 @@ async function mcpBridgeExecuteCommand(command) {
       mcpBridgeAssertAllowedKeys(params, new Set(), "params");
       result = mcpBridgeCapabilitiesResult();
     }
+    else if(method==="connection.get") result={adapterId:"bws",label:"BWS workspace",online:true};
+    else if(sculptTools.some(tool=>tool.name===method)){
+      const {expectedRevision,...argumentsForSculpt}=params;
+      result=await window.BwsTriangleSculpt.execute(method,argumentsForSculpt);
+      if(mcpBridgeIsMutation(method))mcpBridgeRevision++;
+    }
     else if (method === "operations.get") result = mcpBridgeOperationResult(params);
     else if (method === "scene.get") result = mcpBridgeSceneResult(params);
+    else if (method === "qa.capture") {
+      mcpBridgeAssertAllowedKeys(params, new Set(["expectedRevision"]), "params");
+      if (params.expectedRevision !== undefined) mcpBridgeAssert(params.expectedRevision === mcpBridgeRevision, "REVISION_CONFLICT", "The scene changed before QA capture.");
+      const revision = mcpBridgeRevision;
+      mcpBridgeAssert(typeof window.BwsCaptureQaSheetImage === "function", "QA_UNAVAILABLE", "QA capture is not initialized.");
+      const capture = await window.BwsCaptureQaSheetImage({ autoFrame: true });
+      mcpBridgeAssert(revision === mcpBridgeRevision, "REVISION_CONFLICT", "The scene changed during QA capture; capture it again.");
+      result = { ...capture, revision, autoFramed: true, views: ["front", "back", "left", "right", "top", "iso"] };
+    }
     else if (method === "selection.get") {
       mcpBridgeAssertAllowedKeys(params, new Set(), "params");
       result = mcpBridgeSelectionResult();
     }
     else if (method === "objects.create") result = mcpBridgeCreateObjects(params);
     else if (method === "objects.combineShell") result = await mcpBridgeCombineShell(params);
+    else if(method==="model.author") result=authorModel(params);
+    else if(method==="model.download") result=await authorDownload(params);
+    else if (method === "referenceParts.create") result = await createPhotoParts(params);
     else if (method === "referenceMatch.createMesh") result = await mcpBridgeCreateMeshFromReferenceImage(params);
     else if (method === "objects.update") result = mcpBridgeUpdateObjects(params);
     else if (method === "objects.delete") result = mcpBridgeDeleteObjects(params);
@@ -1084,22 +1173,44 @@ const mcpBridgeBwcRefresh = async () => {
   if (!plugin) return;
   const moduleUrl = 'https://connect.boltworksstudio.com/bwc-adapter-client.mjs';
   const { mountBwcAdapter } = await import(moduleUrl);
-  const exposedTools = plugin.tools.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations }));
+  const enabledMethods = new Set(plugin.tools.map(tool => tool.handler.method));
+  const connectedTools = [...plugin.tools];
+  for (const definition of editorTools) {
+    const {name, description, access, handler} = definition;
+    const existing = connectedTools.findIndex(tool => tool.name === name);
+    const declared = connectedTools[existing];
+    if (declared && (access === "edit" && declared.access !== "edit" || declared.handler.kind !== handler.kind && name !== "bws_model_qa_sheet" || declared.handler.kind === "bridge" && declared.handler.method !== handler.method)) continue;
+    const authoring = ["model.author", "model.download", "referenceParts.create"].includes(handler.method);
+    const permitted = existing >= 0 || enabledMethods.has(handler.method)
+      || (handler.method === "qa.capture" && (enabledMethods.has("scene.get") || connectedTools.some(t=>t.name==="bws_model_qa_sheet")))
+      || (authoring && enabledMethods.has("objects.create"));
+    if (!permitted) continue;
+    const needsParams = access === "edit" && handler.method !== "undo" || handler.method === "operations.get";
+    const tool = {name, description, handler,
+      inputSchema:{type:"object",properties:{params:{type:"object"}},required:needsParams?["params"]:[],additionalProperties:false},
+      annotations:{readOnlyHint:access==="read",destructiveHint:!!definition.destructive,openWorldHint:false}};
+    if (existing < 0) connectedTools.push(tool);
+    else connectedTools[existing] = tool;
+  }
+  const exposedTools = connectedTools.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations }));
   mcpBridgeBwcHandle = mountBwcAdapter({
     adapterId: 'bws', label: `${plugin.name} / BWS workspace`, tools: exposedTools,
-    execute: (operation, args) => {
-      const tool = plugin.tools.find(item => item.name === operation);
+    execute: async (operation, args = {}) => {
+      const tool = connectedTools.find(item => item.name === operation);
       if (!tool) throw new Error('This AI tool is not enabled for BWS.');
       if (tool.handler.kind === 'connection') return { adapterId: 'bws', label: 'BWS workspace', plugin: { id: plugin.id, version: plugin.version } };
-      if (tool.handler.kind === 'sculpt') {
-        if (!window.BwsTriangleSculpt) throw new Error('The BWS Triangle Sculpt tool is not ready.');
-        return window.BwsTriangleSculpt.execute(operation, args.params || {});
+      const method = tool.handler.kind === "sculpt" ? operation : tool.handler.method;
+      const result = await mcpBridgeExecuteCommand({method,params:args.params || {}});
+      if(method==="qa.capture"){
+        const {dataUrl,fileName,...metadata}=result;
+        return {...metadata,artifact:{name:fileName,base64:dataUrl.slice("data:image/png;base64,".length)}};
       }
-      if (tool.handler.kind !== 'bridge') throw new Error('This AI tool has no supported BWS handler.');
-      return mcpBridgeExecuteCommand({ method: tool.handler.method, params: args.params || {} });
+      return result;
     }
   });
   requestAnimationFrame(() => bwsSculptInstallToolbarMenu(document.querySelector('#bws-sculpt-launcher')));
 };
 window.BwsAiPluginBridge = Object.freeze({ refresh: () => void mcpBridgeBwcRefresh().catch(error => console.warn('BoltWorksConnect is unavailable:', error)) });
 void mcpBridgeBwcRefresh().catch(error => console.warn('BoltWorksConnect is unavailable:', error));
+
+

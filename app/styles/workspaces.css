@@ -57,3 +57,12 @@ body[data-studio-workspace="modeling"] #bonePlacementSection,body[data-studio-wo
 #bwsAnimationPosePanel .field-grid label{min-width:0}
 #bwsAnimationPosePanel .field-grid input{width:100%;min-width:0;box-sizing:border-box}
 #bwsAnimationPosePanel .bone-list{flex:0 0 auto;min-height:40px;max-height:none;overflow:visible;box-sizing:border-box}
+.hand-animation-dialog { width: min(700px, 92vw); max-height: 92vh; overflow: auto; background: #172027; color: #eef2f3; border: 1px solid #52636c; border-radius: 8px; padding: 16px; }
+.hand-animation-dialog::backdrop { background: #090e12bb; }
+.hand-animation-dialog h2 { margin: 0 0 8px; }
+.hand-stage { height: clamp(120px, 36vh, 360px); margin: 10px 0; }
+.hand-stage canvas { display: block; width: 100%; height: 100%; }
+.hand-animation-dialog label { display: inline-flex; gap: 6px; align-items: center; }
+.hand-animation-dialog [data-frame] { width: min(52vw, 360px); }
+.hand-angles, .hand-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
+.hand-angles input { width: 70px; }
