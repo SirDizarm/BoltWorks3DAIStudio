@@ -105,11 +105,11 @@ function structuredResult(result) {
 }
 
 function formatResult(result,method) {
-  if(method==="qa.capture" || method.startsWith("bws_sculpt_") && result?.artifact){
+  if(method==="qa.capture" || method==="matrix.capture" || method.startsWith("bws_sculpt_") && result?.artifact){
     const {dataUrl,artifact,...metadata}=result;
     const data=artifact?.base64 || (dataUrl?.startsWith("data:image/png;base64,") && dataUrl.slice(22));
     if(!data)throw new Error("BWS did not return a PNG capture.");
-    return {content:[{type:"image",mimeType:"image/png",data}],structuredContent:dataUrl ? result : metadata};
+    return {content:[{type:"image",mimeType:"image/png",data}],structuredContent:dataUrl && method!=="matrix.capture" ? result : metadata};
   }
   const structuredContent = structuredResult(result);
   return {
@@ -439,7 +439,7 @@ async function createServer() {
   );
 
   for(const tool of editorTools){
-    const aliases=["bws_get_connection","bws_set_selection","bws_get_audit","bws_model_qa_sheet"];
+    const aliases=["bws_get_connection","bws_set_selection","bws_get_audit","bws_model_qa_sheet","bws_matrix_inspect","bws_matrix_edit","bws_matrix_capture"];
     if(tool.handler.kind!=="sculpt" && !aliases.includes(tool.name))continue;
     const method=tool.handler.method || (tool.handler.kind==="connection"?"connection.get":tool.name);
     registerRelayTool(server,tool.name,{

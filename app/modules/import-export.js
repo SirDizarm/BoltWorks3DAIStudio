@@ -1357,6 +1357,10 @@ function syncInspector() {
   const disabled = !selected && !groupMode;
   if (els.goToSelectedMeshBtn) els.goToSelectedMeshBtn.disabled = !selected;
   const alwaysAvailableTextureControls = new Set([
+    document.querySelector("#replaceImageBtn"),
+    document.querySelector("#replaceImageFile"),
+    document.querySelector("#textureLibraryBtn"),
+    document.querySelector("#closeTextureLibraryBtn"),
     els.textureBtn,
     els.addLibraryTextureBtn,
     els.textureFile,
@@ -2240,7 +2244,8 @@ function preserveImportedGltfMesh(mesh, fileName, index) {
   const textureUrl = importedTextureDataUrl(material?.map);
   if (textureUrl) {
     const textureName = `${fileName.replace(/\.(?:glb|gltf|fbx)$/i, "") || "Imported glTF"} texture ${index + 1}.png`;
-    mesh.userData.textureName = registerTextureAsset(textureName, textureUrl) || textureName;
+    mesh.userData.textureName = textureLibraryEntryForTexture(textureUrl)?.name || registerTextureAsset(textureName, textureUrl);
+    syncImageSampling(mesh, material, material.map);
     mesh.userData.textureUrl = textureUrl;
     mesh.userData.textureFlipY = material.map.flipY;
     mesh.userData.textureRotation = THREE.MathUtils.radToDeg(material.map.rotation || 0);

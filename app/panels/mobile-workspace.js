@@ -49,6 +49,7 @@
     commandSheet.innerHTML = `
       <header><strong>Tools &amp; project</strong><button type="button" data-mobile-close aria-label="Close">×</button></header>
       <div class="mobile-command-grid">
+        <button type="button" data-mobile-target="matrixWorkspaceOpenBtn">Matrix</button>
         <button type="button" data-mobile-selector="#toolbarTransformGroup [data-mode='translate']">Move</button>
         <button type="button" data-mobile-target="objectRotateBtn">Rotate</button>
         <button type="button" data-mobile-selector="#toolbarTransformGroup [data-mode='scale']">Scale</button>

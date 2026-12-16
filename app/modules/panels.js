@@ -976,6 +976,7 @@ function renderGameplayPreview() {
 }
 
 function resize() {
+  if (document.body.dataset.studioWorkspace === 'matrix') return;
   const rect = canvas.parentElement.getBoundingClientRect();
   renderer.setSize(rect.width, rect.height, false);
   camera.aspect = rect.width / Math.max(1, rect.height);
@@ -1075,6 +1076,7 @@ function setFlat2dLook(enabled, { quiet = false } = {}) {
 
 function animate() {
   requestAnimationFrame(animate);
+  if (document.body.dataset.studioWorkspace === 'matrix') return;
   const frameTime = performance.now();
   const gameplayDelta = Math.min(.05, Math.max(0, (frameTime - gameplayLastFrame) / 1000));
   gameplayLastFrame = frameTime;
@@ -2346,8 +2348,56 @@ document.querySelector("#importBtn").addEventListener("click", () => els.importF
 els.importObjBtn.addEventListener("click", () => els.importObjFile.click());
 els.importObjFolderBtn.addEventListener("click", () => els.importObjFolderFile.click());
 document.querySelector("#importDaeBtn").addEventListener("click", () => els.importDaeFile.click());
+const libraryToggle = document.querySelector("#textureLibraryBtn");
+libraryToggle.addEventListener("click", () => setTextureLibraryPanelOpen(els.textureLibraryPanel.hidden));
+document.querySelector("#closeTextureLibraryBtn").addEventListener("click", () => {
+  setTextureLibraryPanelOpen(false);
+  libraryToggle.focus();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !els.textureLibraryPanel.hidden && !els.textureEditorModal.classList.contains("open")) {
+    setTextureLibraryPanelOpen(false);
+    libraryToggle.focus();
+  }
+});
+const replacementFile = document.querySelector("#replaceImageFile");
+let replacementEntry;
+document.querySelector("#replaceImageBtn").addEventListener("click", () => {
+  const names = new Set(textureTargetObjects().map(part => part.userData.textureName).filter(Boolean));
+  if (els.textureLibraryPanel.hidden && names.size > 1) {
+    setTextureLibraryPanelOpen(true);
+    log("Choose a library image, then click Replace Image.");
+    return;
+  }
+  replacementEntry = els.textureLibraryPanel.hidden && names.size
+    ? textureLibrary.get([...names][0]) : selectedTextureLibraryEntry();
+  if (!replacementEntry) return;
+  replacementFile.value = "";
+  replacementFile.click();
+});
+replacementFile.addEventListener("change", async () => {
+  const entry = replacementEntry;
+  const file = replacementFile.files?.[0];
+  if (!entry || !file) return;
+  try {
+    const url = await readFileAsDataUrl(file);
+    await loadImage(url);
+    if (textureLibrary.get(entry.name) !== entry) return;
+    recordHistory("replace image");
+    registerTextureAsset(entry.name, url, {replace:true});
+    for (const part of objects) {
+      for (const [channel, config] of Object.entries(materialTextureChannels)) {
+        if (part.userData[config.nameKey] === entry.name) applyMaterialTextureChannel(part, channel, url, entry.name);
+      }
+    }
+    setTextureLibraryPanelOpen(false);
+    syncInspector();
+    updateAll();
+    log(`Replaced ${entry.name} with ${file.name}.`);
+  } catch (error) { log(`Image replacement failed: ${error.message}`); }
+});
 els.textureBtn.addEventListener("click", () => {
-  setTextureLibraryPanelOpen(true);
+  setTextureLibraryPanelOpen(false);
   const currentName = currentTextureLibraryName();
   if (currentName && textureLibrary.has(currentName)) els.textureLibrarySelect.value = currentName;
   // This is deliberately a direct file action. Repeated clicks must always
@@ -2355,7 +2405,10 @@ els.textureBtn.addEventListener("click", () => {
   els.textureFile.value = "";
   els.textureFile.click();
 });
-els.textureEditorBtn.addEventListener("click", openTextureEditor);
+els.textureEditorBtn.addEventListener("click", () => {
+  setTextureLibraryPanelOpen(false);
+  openTextureEditor();
+});
 els.textureStencilBtn?.addEventListener("click", openTextureStencilEditor);
 els.modelToolsStencilBtn?.addEventListener("click", openTextureStencilEditor);
 els.applyLibraryTextureBtn.addEventListener("click", applySelectedLibraryTexture);
@@ -2426,11 +2479,12 @@ els.textureFile.addEventListener("change", async event => {
   const targets = textureTargetObjects();
   if (!file) return;
   try {
-    if (targets.length) recordHistory("add texture");
     const dataUrl = await readFileAsDataUrl(file);
-    const libraryName = registerTextureAsset(file.name, dataUrl);
+    await loadImage(dataUrl);
+    if (targets.length) recordHistory("add texture");
+    const libraryName = textureLibraryEntryForTexture(dataUrl)?.name || registerTextureAsset(file.name, dataUrl);
     refreshTextureLibraryUi();
-    setTextureLibraryPanelOpen(true);
+    setTextureLibraryPanelOpen(!targets.length);
     if (libraryName && textureLibrary.has(libraryName)) els.textureLibrarySelect.value = libraryName;
     if (targets.length) {
       for (const mesh of targets) {

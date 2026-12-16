@@ -444,31 +444,7 @@ function drawMeshDetailsUvGuide(mesh, image, canvas) {
   context.clearRect(0, 0, width, height);
   context.lineJoin = "round";
   context.lineCap = "round";
-  const index = geometry.index;
-  const triangleCount = Math.floor((index ? index.count : position.count) / 3);
-  const surface = {
-    textureFlipY: mesh.userData.textureFlipY ?? true,
-    textureRotation: normalizeTextureRotation(mesh.userData.textureRotation || 0)
-  };
-  for (let triangleIndex = 0; triangleIndex < triangleCount; triangleIndex++) {
-    const points = [0, 1, 2].map(corner => {
-      const sourceIndex = triangleIndex * 3 + corner;
-      const vertexIndex = index ? index.getX(sourceIndex) : sourceIndex;
-      const [u, v] = transformedMergeUv([uv.getX(vertexIndex), uv.getY(vertexIndex)], surface);
-      return [u * width, (1 - v) * height];
-    });
-    context.beginPath();
-    context.moveTo(points[0][0], points[0][1]);
-    context.lineTo(points[1][0], points[1][1]);
-    context.lineTo(points[2][0], points[2][1]);
-    context.closePath();
-    context.strokeStyle = "rgba(0, 0, 0, 0.92)";
-    context.lineWidth = Math.max(3, width / 300);
-    context.stroke();
-    context.strokeStyle = "rgba(75, 220, 255, 0.96)";
-    context.lineWidth = Math.max(1.5, width / 600);
-    context.stroke();
-  }
+  drawUvIslandOutlines(context, uvTrianglesForMesh(mesh), {left: 0, top: 0, width, height}, "#fff", Math.max(1, width / 700), geometry);
 }
 
 function closeMeshDetails() {
@@ -603,6 +579,7 @@ function refreshTextureLibraryUi() {
 function setTextureLibraryPanelOpen(open) {
   if (!els.textureLibraryPanel) return;
   els.textureLibraryPanel.hidden = !open;
+  document.querySelector("#textureLibraryBtn").setAttribute("aria-expanded", String(open));
   if (open) refreshTextureLibraryUi();
 }
 
@@ -1023,6 +1000,55 @@ function maybeApplyTextureDisplayColor(mesh, image) {
   mesh.userData.textureDisplayColor = `#${sampled.getHexString()}`;
 }
 
+// Inspect each decoded image once, including glTF ImageBitmaps.
+const textureImageTraits = new WeakMap();
+function syncImageSampling(mesh, material, map) {
+  const image = map?.image;
+  if (!image?.width || !image.height) return;
+  let traits = textureImageTraits.get(image);
+  if (!traits) {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.min(1024, image.width);
+    canvas.height = Math.min(1024, image.height);
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    let binary = true, clear = false, changes = 0, repeated = 0;
+    try {
+      for (let y = 0; y < image.height; y += canvas.height) {
+        for (let x = 0; x < image.width; x += canvas.width) {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(image, -x, -y);
+          const width = Math.min(canvas.width, image.width - x);
+          const height = Math.min(canvas.height, image.height - y);
+          const pixels = ctx.getImageData(0, 0, width, height).data;
+          const words = new Uint32Array(pixels.buffer);
+          for (let i = 0; i < words.length; i++) {
+            const alpha = pixels[i * 4 + 3];
+            if (alpha === 0) clear = true;
+            else if (alpha < 255) binary = false;
+            if (alpha && i % width && pixels[i * 4 - 1]) {
+              if (words[i] === words[i - 1]) repeated++;
+              else changes++;
+            }
+          }
+        }
+      }
+    } catch { return; }
+    traits = { clear, binary, pixel: changes > 0 && repeated > changes * 2 && binary };
+    textureImageTraits.set(image, traits);
+  }
+  if (traits.pixel || mesh.userData.minecraft) {
+    map.magFilter = map.minFilter = THREE.NearestFilter;
+    map.generateMipmaps = false;
+    map.needsUpdate = true;
+  }
+  if (traits.clear || !traits.binary) {
+    mesh.userData.textureHasTransparency = true;
+    if (traits.clear) material.alphaTest = Math.max(material.alphaTest || 0, traits.binary ? .5 : .001);
+    if (!traits.binary) material.transparent = true;
+    material.needsUpdate = true;
+  }
+}
+
 function syncMinecraftTextureRendering(mesh) {
   if (!mesh?.userData?.minecraft) return;
   const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -1044,9 +1070,16 @@ function syncMinecraftTextureRendering(mesh) {
 function applyTextureToMesh(mesh, textureUrl, textureName = "Texture", textureFlipY = true, textureRotation = 0) {
   if (!mesh) return;
   if (mesh.material.map) mesh.material.map.dispose();
+  if (mesh.userData.textureUrl !== textureUrl) {
+    mesh.material.alphaTest = 0;
+    mesh.userData.textureHasTransparency = false;
+  }
   mesh.material.map = null;
   if (textureUrl) {
     const texture = loadTextureInstance(textureUrl, loadedTexture => {
+      queueMicrotask(() => {
+        if (mesh.material.map === texture) syncImageSampling(mesh, mesh.material, texture);
+      });
       maybeApplyTextureDisplayColor(mesh, loadedTexture.image);
       scheduleTextureUiRefresh();
     });
@@ -1191,7 +1224,11 @@ function textureEditorMesh() {
 function selectedTextureEditorMesh() {
   if (selected?.geometry?.getAttribute("position")) return selected;
   const checkedMeshes = checkedObjects().filter(mesh => mesh?.geometry?.getAttribute("position"));
-  return checkedMeshes.length === 1 ? checkedMeshes[0] : null;
+  if (checkedMeshes.length === 1) return checkedMeshes[0];
+  const parts = textureTargetObjects().filter(part => part.geometry?.getAttribute("position"));
+  const entry = selectedTextureLibraryEntry();
+  return parts.find(part => entry && part.userData.textureName === entry.name)
+    || parts.find(part => part.userData.textureUrl) || parts[0] || null;
 }
 
 function applyTextureEditorUvScale() {
@@ -2257,17 +2294,37 @@ function setTextureEditorZoom(nextZoom, anchor = null, pointerEvent = null) {
   if (pointerEvent) syncTextureEditorPointerPreview(pointerEvent);
 }
 
-function drawUvTriangleOverlay(context, triangle, drawRect, color, lineWidth = 1.6) {
+function drawUvIslandOutlines(context, triangles, rect, color, width, geometry) {
+  const edges = new Map();
+  const pos = geometry.getAttribute("position");
+  for (const tri of triangles) {
+    const keys = tri.map(({u, v, faceIndex}, corner) => {
+      const offset = faceIndex * 3 + corner;
+      const i = geometry.index ? geometry.index.getX(offset) : offset;
+      return [pos.getX(i), pos.getY(i), pos.getZ(i), u, v].map(n => Math.round(n * 1e6)).join(",");
+    });
+    for (let i = 0; i < 3; i++) {
+      const j = (i + 1) % 3;
+      const key = keys[i] < keys[j] ? keys[i] + "|" + keys[j] : keys[j] + "|" + keys[i];
+      const edge = edges.get(key);
+      const a = tri[i], b = tri[j], c = tri[(j + 1) % 3];
+      const side = Math.sign((b.u - a.u) * (c.v - a.v) - (b.v - a.v) * (c.u - a.u));
+      const mask = (keys[i] < keys[j] ? side : -side) > 0 ? 1 : 2;
+      if (edge) edge.mask |= mask;
+      else edges.set(key, {a, b, mask});
+    }
+  }
   context.beginPath();
-  triangle.forEach((point, index) => {
-    const x = drawRect.left + point.u * drawRect.width;
-    const y = drawRect.top + point.v * drawRect.height;
-    if (index === 0) context.moveTo(x, y);
-    else context.lineTo(x, y);
-  });
-  context.closePath();
+  for (const {a, b, mask} of edges.values()) {
+    if (mask === 3) continue;
+    context.moveTo(rect.left + a.u * rect.width, rect.top + a.v * rect.height);
+    context.lineTo(rect.left + b.u * rect.width, rect.top + b.v * rect.height);
+  }
+  context.strokeStyle = "#191b20";
+  context.lineWidth = width + 2;
+  context.stroke();
   context.strokeStyle = color;
-  context.lineWidth = lineWidth;
+  context.lineWidth = width;
   context.stroke();
 }
 
@@ -2359,10 +2416,10 @@ function renderTextureEditor() {
     context.restore();
   }
   if (els.textureEditorShowUv.checked) {
-    if (!onlySelected) {
-      for (const triangle of allTriangles) drawUvTriangleOverlay(context, triangle, drawRect, "rgba(93, 223, 255, 0.85)", 1.5);
+    if (!onlySelected || !selectedTriangles.length) {
+      drawUvIslandOutlines(context, allTriangles, drawRect, "#fff", 1, mesh.geometry);
     }
-    for (const triangle of selectedTriangles) drawUvTriangleOverlay(context, triangle, drawRect, "rgba(255, 191, 71, 1)", 2.3);
+    drawUvIslandOutlines(context, selectedTriangles, drawRect, "#ffbf47", 2, mesh.geometry);
   }
 
   const symmetry = normalizedTextureEditorSymmetry(textureEditorState.symmetry);
@@ -3085,7 +3142,10 @@ function applyTextureEditorChanges() {
   const channelData = materialTextureChannelData(mesh, textureEditorState.channel);
   const textureName = channelData.name || textureEditorState.textureName || `${mesh.name} ${channelData.config.label}`;
   registerTextureAsset(textureName, dataUrl, { replace: true });
-  applyMaterialTextureChannel(mesh, channelData.channel, dataUrl, textureName);
+  const users = objects.filter(part => part.userData[channelData.config.nameKey] === textureName);
+  for (const part of new Set([mesh, ...users])) {
+    applyMaterialTextureChannel(part, channelData.channel, dataUrl, textureName);
+  }
   refreshTextureLibraryUi();
   syncInspector();
   updateAll();
@@ -5305,6 +5365,7 @@ function syncTextureButtonLabel() {
   // The texture library is useful even before a mesh is selected (or before a
   // model exists), so its entry points must never be locked by selection state.
   els.textureBtn.disabled = false;
+  document.querySelector("#replaceImageBtn").disabled = !hasAnyTexture && !textureLibrary.size;
   if (els.addLibraryTextureBtn) {
     els.addLibraryTextureBtn.disabled = false;
     els.addLibraryTextureBtn.title = hasExplicitTargets
@@ -5396,6 +5457,7 @@ function applySelectedLibraryTexture() {
   }
   syncInspector();
   updateAll();
+  setTextureLibraryPanelOpen(false);
   log(`Applied stored texture ${entry.name} to ${targets.length} part${targets.length === 1 ? "" : "s"}.`);
 }
 
@@ -10536,7 +10598,9 @@ function buildSmartUvLayoutPlan(geometry, options = {}) {
       points[1].clone().sub(points[0]),
       points[2].clone().sub(points[0])
     ).normalize();
-    triangles.push({ points, keys, normal, materialIndex: materialIndexForTriangle(sourceGeometry, triangleIndex) });
+    const axis = ["x", "y", "z"].reduce((best, axis) => Math.abs(normal[axis]) > Math.abs(normal[best]) ? axis : best, "x");
+    const projectionSide = axis + Math.sign(normal[axis]);
+    triangles.push({ points, keys, normal, projectionSide, materialIndex: materialIndexForTriangle(sourceGeometry, triangleIndex) });
     for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) {
       const edgeKey = [keys[a], keys[b]].sort().join("|");
       if (!edgeTriangles.has(edgeKey)) edgeTriangles.set(edgeKey, []);
@@ -10548,7 +10612,7 @@ function buildSmartUvLayoutPlan(geometry, options = {}) {
   for (const linked of edgeTriangles.values()) {
     if (linked.length !== 2) continue;
     const [a, b] = linked;
-    if (triangles[a].materialIndex !== triangles[b].materialIndex) continue;
+    if (triangles[a].materialIndex !== triangles[b].materialIndex || triangles[a].projectionSide !== triangles[b].projectionSide) continue;
     if (triangles[a].normal.dot(triangles[b].normal) + 1e-8 < minimumNormalDot) continue;
     adjacency[a].add(b);
     adjacency[b].add(a);
@@ -10561,7 +10625,7 @@ function buildSmartUvLayoutPlan(geometry, options = {}) {
     const queue = [start];
     visited.add(start);
     while (queue.length) {
-      const current = queue.shift();
+      const current = queue.pop();
       triangleIndices.push(current);
       for (const neighbor of adjacency[current]) {
         if (visited.has(neighbor)) continue;
@@ -10569,33 +10633,42 @@ function buildSmartUvLayoutPlan(geometry, options = {}) {
         queue.push(neighbor);
       }
     }
-    const averageNormal = triangleIndices.reduce((sum, index) => sum.add(triangles[index].normal), new THREE.Vector3()).normalize();
-    const absolute = new THREE.Vector3(Math.abs(averageNormal.x), Math.abs(averageNormal.y), Math.abs(averageNormal.z));
-    const dominantAxis = absolute.x >= absolute.y && absolute.x >= absolute.z ? "x" : (absolute.y >= absolute.z ? "y" : "z");
+    const dominantAxis = triangles[start].projectionSide[0];
     const projected = [];
     triangleIndices.forEach(index => triangles[index].points.forEach(point => projected.push(smartUvProjection(point, dominantAxis))));
     const bounds = new THREE.Box2().setFromPoints(projected);
     const size = bounds.getSize(new THREE.Vector2());
     islands.push({ triangleIndices, dominantAxis, bounds, size, packedBounds: null });
   }
-  const columns = Math.ceil(Math.sqrt(islands.length));
-  const rows = Math.ceil(islands.length / columns);
-  const cellWidth = 1 / columns;
-  const cellHeight = 1 / rows;
-  const paddingFraction = Math.min(.45, settings.padding / 100);
+  const ordered = [...islands].sort((a, b) => b.size.y - a.size.y || b.size.x - a.size.x);
+  const gutter = settings.padding / 100 / Math.ceil(Math.sqrt(islands.length));
+  // One scale preserves the relative paintable area of large and small pieces.
+  function pack(scale, commit) {
+    let x = 0, y = 0, rowHeight = 0;
+    for (const island of ordered) {
+      const w = island.size.x * scale + 2 * gutter;
+      const h = island.size.y * scale + 2 * gutter;
+      if (x + w > 1) { y += rowHeight; x = 0; rowHeight = 0; }
+      if (w > 1 || y + h > 1) return false;
+      if (commit) { island.originU = x + gutter; island.originV = 1 - y - h + gutter; }
+      x += w;
+      rowHeight = Math.max(rowHeight, h);
+    }
+    return true;
+  }
+  let low = 0, high = 1 / ordered.reduce((largest, island) => Math.max(largest, island.size.x, island.size.y), 1e-8);
+  for (let step = 0; step < 32; step++) {
+    const mid = (low + high) / 2;
+    if (pack(mid, false)) low = mid;
+    else high = mid;
+  }
+  const scale = low;
+  pack(scale, true);
   const uvs = new Float32Array(position.count * 2);
-  islands.forEach((island, islandIndex) => {
-    const column = islandIndex % columns;
-    const row = Math.floor(islandIndex / columns);
-    const innerWidth = cellWidth * (1 - paddingFraction * 2);
-    const innerHeight = cellHeight * (1 - paddingFraction * 2);
-    const sourceWidth = Math.max(island.size.x, 1e-8);
-    const sourceHeight = Math.max(island.size.y, 1e-8);
-    const scale = Math.min(innerWidth / sourceWidth, innerHeight / sourceHeight);
-    const packedWidth = sourceWidth * scale;
-    const packedHeight = sourceHeight * scale;
-    const originU = column * cellWidth + (cellWidth - packedWidth) / 2;
-    const originV = 1 - (row + 1) * cellHeight + (cellHeight - packedHeight) / 2;
+  islands.forEach(island => {
+    const { originU, originV } = island;
+    const packedWidth = island.size.x * scale;
+    const packedHeight = island.size.y * scale;
     island.packedBounds = { minU: originU, minV: originV, maxU: originU + packedWidth, maxV: originV + packedHeight };
     island.triangleIndices.forEach(triangleIndex => {
       triangles[triangleIndex].points.forEach((point, corner) => {
@@ -10883,31 +10956,13 @@ function createUvLayoutCanvas(plan) {
   canvas.height = size;
   const context = canvas.getContext("2d");
   context.clearRect(0, 0, size, size);
-  const drawTrianglePath = triangleIndex => {
-    const points = [0, 1, 2].map(corner => {
-      const offset = (triangleIndex * 3 + corner) * 2;
-      return [plan.uvs[offset] * size, (1 - plan.uvs[offset + 1]) * size];
-    });
-    context.beginPath();
-    context.moveTo(points[0][0], points[0][1]);
-    context.lineTo(points[1][0], points[1][1]);
-    context.lineTo(points[2][0], points[2][1]);
-    context.closePath();
-  };
-  plan.islands.forEach((island, islandIndex) => {
-    const hue = Math.round((islandIndex * 137.508) % 360);
-    for (const triangleIndex of island.triangleIndices) {
-      drawTrianglePath(triangleIndex);
-      context.fillStyle = `hsla(${hue}, 90%, 58%, 0.16)`;
-      context.fill();
-      context.strokeStyle = "rgba(0, 0, 0, 0.92)";
-      context.lineWidth = Math.max(4, size / 256);
-      context.stroke();
-      drawTrianglePath(triangleIndex);
-      context.strokeStyle = `hsl(${hue}, 100%, 68%)`;
-      context.lineWidth = Math.max(2, size / 512);
-      context.stroke();
-    }
+  const rect = { left: 0, top: 0, width: size, height: size };
+  plan.islands.forEach((island, index) => {
+    const triangles = island.triangleIndices.map(faceIndex => [0, 1, 2].map(corner => {
+      const offset = (faceIndex * 3 + corner) * 2;
+      return { u: plan.uvs[offset], v: 1 - plan.uvs[offset + 1], faceIndex };
+    }));
+    drawUvIslandOutlines(context, triangles, rect, `hsl(${index * 137.508}, 85%, 75%)`, Math.max(1, size / 700), plan.sourceGeometry);
   });
   return canvas;
 }

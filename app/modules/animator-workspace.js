@@ -1,4 +1,10 @@
-// One model, three focused workspaces. Controls are moved, never cloned.
+import {createMatrix} from './matrix/workspace.js';
+// Modeling, Rigging and Animation share a scene. Matrix owns an independent draft.
+let matrixWorkspace;
+function getMatrixWorkspace(){
+ return matrixWorkspace??=createMatrix({activate:()=>setBwsStudioWorkspace('matrix'),
+  changed:()=>{mcpBridgeRevision++;},download:downloadBlob,makeZip});
+}
 let animatorWorkspaceActive=false;
 let bwsStudioWorkspace='modeling';
 let animatorTimelineCollapsed=localStorage.getItem('boltworks.animatorTimelineCollapsed')==='true';
@@ -38,7 +44,7 @@ function syncAnimatorClipSelect(){
  if(els.animationClipSelect)for(const option of els.animationClipSelect.options)if(option.value===T_POSE_CLIP_ID)option.hidden=bwsStudioWorkspace==='animation';
 }
 function setBwsStudioWorkspace(name,{initial=false}={}){
- const next=['modeling','rigging','animation'].includes(name)?name:'modeling';
+ const next=['modeling','rigging','animation','matrix'].includes(name)?name:'modeling';
  if(!initial&&next===bwsStudioWorkspace)return;
  animationState.playing=false;
  // Complete explicit bind-pose editing before entering another workspace.
@@ -46,15 +52,20 @@ function setBwsStudioWorkspace(name,{initial=false}={}){
   if(next==='animation'&&animationState.clips?.[animationState.activeClipId])setActiveAnimationClip(animationState.activeClipId);
   else setTPoseFittingMode(false);
  }
- if(bwsStudioWorkspace!=='modeling'&&els.showBonesInput)bwsBoneGuidesVisible=els.showBonesInput.checked;
+ if(['rigging','animation'].includes(bwsStudioWorkspace)&&els.showBonesInput)bwsBoneGuidesVisible=els.showBonesInput.checked;
+ if(next==='matrix'){
+  if(typeof gameplayPreviewVisible==='function'&&gameplayPreviewVisible())closeGameplayPreview();
+  getMatrixWorkspace();
+ }
  bwsStudioWorkspace=next;animatorWorkspaceActive=next==='animation';
  document.body.dataset.studioWorkspace=next;
+ matrixWorkspace?.show(next==='matrix');
  const app=document.querySelector('.app');app?.classList.toggle('animator-mode',animatorWorkspaceActive);app?.classList.toggle('rigging-mode',next==='rigging');
  document.body.classList.toggle('animator-workspace-active',animatorWorkspaceActive);
  moveAnimatorPanels(animatorWorkspaceActive);
  if(els.bonePlacementSection)els.bonePlacementSection.hidden=next!=='rigging';
  for(const button of document.querySelectorAll('[data-bws-studio-workspace]')){const active=button.dataset.bwsStudioWorkspace===next;button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));}
- if(els.showBonesInput)els.showBonesInput.checked=next!=='modeling'&&bwsBoneGuidesVisible;
+ if(els.showBonesInput)els.showBonesInput.checked=['rigging','animation'].includes(next)&&bwsBoneGuidesVisible;
  if(next==='modeling')selectedBoneId=null;
  if(next==='rigging'){
   els.bonePlacementSection?.classList.remove('collapsed');document.querySelector('#bonePlacementToggle')?.setAttribute('aria-expanded','true');
@@ -75,7 +86,12 @@ function initializeAnimatorWorkspace(){
  const app=document.querySelector('.app'),launch=els.animatorWorkspaceOpenBtn;
  if(launch){
   const nav=document.createElement('div');nav.className='bws-workspace-nav';nav.setAttribute('role','group');nav.setAttribute('aria-label','Studio workspace');launch.before(nav);
-  for(const [id,label]of [['modeling','Modeling'],['rigging','Rigging'],['animation','Animation']]){const button=id==='animation'?launch:document.createElement('button');button.type='button';button.textContent=label;button.title='Open '+label.toLowerCase()+' workspace';button.dataset.bwsStudioWorkspace=id;button.onclick=()=>setBwsStudioWorkspace(id);nav.append(button);}
+  for(const [id,label]of [['modeling','Modeling'],['rigging','Rigging'],['animation','Animation'],['matrix','Matrix']]){
+   const button=id==='animation'?launch:document.createElement('button');
+   if(id==='matrix')button.id='matrixWorkspaceOpenBtn';
+   button.type='button';button.textContent=label;button.title='Open '+label.toLowerCase()+' workspace';
+   button.dataset.bwsStudioWorkspace=id;button.onclick=()=>setBwsStudioWorkspace(id);nav.append(button);
+  }
  }
  if(els.workspaceSelect){const label=els.workspaceSelect.closest('label');if(label)label.hidden=true;else els.workspaceSelect.hidden=true;}
  bwsAnimationPosePanel=document.createElement('section');bwsAnimationPosePanel.id='bwsAnimationPosePanel';bwsAnimationPosePanel.className='section';bwsAnimationPosePanel.hidden=true;

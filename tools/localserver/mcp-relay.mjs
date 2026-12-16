@@ -15,6 +15,8 @@ const READ_ONLY_COMMAND_METHODS = new Set([
   "connection.get",
   "capabilities.get",
   "scene.get",
+  "matrix.inspect",
+  "matrix.capture",
   "qa.capture",
   "selection.get",
   "audit.get",

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
 const mobileHtml = readFileSync(new URL("../mobile.html", import.meta.url), "utf8");
 const studioHtml = readFileSync(new URL("../index.html", import.meta.url), "utf8");
@@ -10,7 +11,8 @@ for (const required of ["BoltWorks Mobile Studio", "index.html?mobile=1", "viewp
 }
 
 for (const required of [
-  "mobile-workspace.js?v=49.61.17",
+  `mobile-workspace.js?v=${version}`,
+  `matrix.css?v=${version}`,
   'id="canvas"',
   'id="sceneTree"',
   'id="inspectorSection"',
@@ -28,6 +30,7 @@ for (const required of [
   'data-mobile-action="edit"',
   'data-mobile-action="animate"',
   'data-mobile-action="more"',
+  'data-mobile-target="matrixWorkspaceOpenBtn"',
   "mobile-left-open",
   "mobile-right-open",
   "mobile-command-sheet",

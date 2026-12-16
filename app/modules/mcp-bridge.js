@@ -432,6 +432,9 @@ function mcpBridgeCapabilitiesResult() {
       "capabilities.get": {},
       "operations.get": { statuses: ["queued", "running", "completed", "failed"] },
       "scene.get": { detail: ["summary", "objects", "project"] },
+      "matrix.capture": {readOnly:true, mode:["layer","stack","test"],format:"png"},
+      "matrix.inspect": {readOnly:true, detail:["summary","layer","pixel","test"],pixelIds:"1-based row-major +X then +Z on each +Y layer"},
+      "matrix.edit": {actions:["open","new","demo","paint","line","copy","clear","settings","view","play","pause","undo","redo","save","export"], independentDraft:true},
       ...Object.fromEntries(sculptTools.map(tool=>[tool.name,{readOnly:tool.access==="read",description:tool.description}])),
       "qa.capture": { views: ["front", "back", "left", "right", "top", "iso"], maxWidth: 1920, readOnly: true },
       "selection.get": {},
@@ -832,6 +835,7 @@ function mcpBridgeNormalizeMethod(method) {
 }
 
 function mcpBridgeIsMutation(method) {
+  if(method==="matrix.edit")return true;
   return sculptTools.some(tool=>tool.name===method && tool.access==="edit") || ["objects.create", "objects.combineShell", "objects.update", "objects.delete", "selection.set", "undo", "referenceMatch.createMesh", "referenceParts.create","model.author","model.download"].includes(method);
 }
 
@@ -875,6 +879,7 @@ function mcpBridgeValidateWorkSession(command, method) {
 }
 
 function mcpBridgeAuditParams(method, params) {
+  if (method === "matrix.edit") return {action:params.action, count:Array.isArray(params.cells)?params.cells.length:0};
   if (["objects.create", "objects.update"].includes(method)) {
     return {
       count: Array.isArray(params.objects) ? params.objects.length : 0,
@@ -972,6 +977,16 @@ async function mcpBridgeExecuteCommand(command) {
     }
     else if (method === "operations.get") result = mcpBridgeOperationResult(params);
     else if (method === "scene.get") result = mcpBridgeSceneResult(params);
+    else if (method === "matrix.inspect" || method === "matrix.edit" || method === "matrix.capture") {
+      try {
+        const matrix=getMatrixWorkspace();
+        const data=method==="matrix.capture"?matrix.capture(params):
+          method==="matrix.inspect"?matrix.inspect(params):await matrix.edit(params);
+        result={...data,revision:mcpBridgeRevision};
+      } catch(error) {
+        throw new McpBridgeError("INVALID_PARAMS",error.message);
+      }
+    }
     else if (method === "qa.capture") {
       mcpBridgeAssertAllowedKeys(params, new Set(["expectedRevision"]), "params");
       if (params.expectedRevision !== undefined) mcpBridgeAssert(params.expectedRevision === mcpBridgeRevision, "REVISION_CONFLICT", "The scene changed before QA capture.");
@@ -1185,7 +1200,7 @@ const mcpBridgeBwcRefresh = async () => {
       || (handler.method === "qa.capture" && (enabledMethods.has("scene.get") || connectedTools.some(t=>t.name==="bws_model_qa_sheet")))
       || (authoring && enabledMethods.has("objects.create"));
     if (!permitted) continue;
-    const needsParams = access === "edit" && handler.method !== "undo" || handler.method === "operations.get";
+    const needsParams = access === "edit" && handler.method !== "undo" || ["operations.get","matrix.inspect","matrix.capture"].includes(handler.method);
     const tool = {name, description, handler,
       inputSchema:{type:"object",properties:{params:{type:"object"}},required:needsParams?["params"]:[],additionalProperties:false},
       annotations:{readOnlyHint:access==="read",destructiveHint:!!definition.destructive,openWorldHint:false}};
@@ -1201,7 +1216,7 @@ const mcpBridgeBwcRefresh = async () => {
       if (tool.handler.kind === 'connection') return { adapterId: 'bws', label: 'BWS workspace', plugin: { id: plugin.id, version: plugin.version } };
       const method = tool.handler.kind === "sculpt" ? operation : tool.handler.method;
       const result = await mcpBridgeExecuteCommand({method,params:args.params || {}});
-      if(method==="qa.capture"){
+      if(method==="qa.capture" || method==="matrix.capture"){
         const {dataUrl,fileName,...metadata}=result;
         return {...metadata,artifact:{name:fileName,base64:dataUrl.slice("data:image/png;base64,".length)}};
       }

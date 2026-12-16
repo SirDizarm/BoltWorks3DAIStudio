@@ -1885,6 +1885,22 @@ function createSingleTriangleUvHoleFixture() {
     "buildSmartUvLayoutPlan"
   ].map(name => functionSource(meshesSource, name)).join("\n"), context);
   const source = new THREE.BoxGeometry(2, 2, 2).toNonIndexed();
+  // A finely tessellated flat panel should export one perimeter and no diagonals.
+  vm.runInContext(functionSource(meshesSource, "drawUvIslandOutlines"), context);
+  const panel = new THREE.PlaneGeometry(4, 1, 100, 50);
+  const panelPlan = context.buildSmartUvLayoutPlan(panel, { padding: 2 });
+  const corners = panelPlan.islands.flatMap(island => island.triangleIndices.map(faceIndex =>
+    [0, 1, 2].map(corner => {
+      const i = (faceIndex * 3 + corner) * 2;
+      return { u: panelPlan.uvs[i], v: panelPlan.uvs[i + 1], faceIndex };
+    })
+  ));
+  let lines = 0;
+  const pen = { beginPath() {}, moveTo() {}, lineTo() { lines++; }, stroke() {} };
+  context.drawUvIslandOutlines(pen, corners, {left: 0, top: 0, width: 512, height: 512}, "#fff", 1, panelPlan.sourceGeometry);
+  if (lines !== 300 || panelPlan.islands.length !== 1) throw new Error("UV guide must outline the 300 perimeter edges of a 10,000-triangle panel.");
+  panel.dispose();
+  panelPlan.sourceGeometry.dispose();
   const originalPositions = [...source.getAttribute("position").array];
   const plan = context.buildSmartUvLayoutPlan(source, { seamAngle: 45, padding: 2, atlasSize: 1024 });
   const uvValues = plan.uvs ? [...plan.uvs] : [];
@@ -3276,10 +3292,11 @@ if (!documentSource.includes('id="animatorWorkspaceOpenBtn"') || documentSource.
 if (!moduleSources.get("animator-workspace")?.includes("function setAnimatorWorkspace") || !moduleSources.get("rigging").includes("animation-timeline-grid") || !moduleSources.get("rigging").includes("function deleteAnimationFrameKeys")) {
   throw new Error("The dedicated Animator workspace must provide a readable timeline and frame-key editing.");
 }
-if (!moduleSources.get("animator-workspace")?.includes("['modeling','rigging','animation']")
+if (!moduleSources.get("animator-workspace")?.includes("['modeling','rigging','animation','matrix']")
+    || !moduleSources.get("animator-workspace")?.includes("['matrix','Matrix']")
     || !moduleSources.get("animator-workspace")?.includes("button.onclick=()=>setBwsStudioWorkspace(id)")
     || !moduleSources.get("animator-workspace")?.includes("event.key==='Escape'&&bwsStudioWorkspace!=='modeling'")) {
-  throw new Error("The workspace navigation must enter Modeling, Rigging, and Animation and let Escape return to Modeling.");
+  throw new Error("The workspace navigation must enter Modeling, Rigging, Animation and Matrix and let Escape return to Modeling.");
 }
 if (!documentSource.includes('id="animatorTimelineCollapseBtn"') || !moduleSources.get("animator-workspace")?.includes("function setAnimatorTimelineCollapsed") || !styleSource.includes(".app.animator-mode.timeline-collapsed")) {
   throw new Error("The Animator timeline must be minimizable while keeping the workspace open.");

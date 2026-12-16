@@ -1,0 +1,98 @@
+/* Matrix shares Studio navigation and keeps its document separate. */
+body[data-studio-workspace="matrix"] .app {
+  position:fixed;min-height:0;
+  grid-template-areas:"top" "matrix";
+  grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto minmax(0,1fr);
+  height:auto;
+  inset:0 0 var(--copyright-bar-height);
+}
+body[data-studio-workspace="matrix"] .app > :not(.top):not(#matrixWorkspace),
+body[data-studio-workspace="matrix"] .app .top > :not(.brand):not(.animator-workspace-launcher),
+body[data-studio-workspace="matrix"] .mobile-workspace-nav,
+body[data-studio-workspace="matrix"] .mobile-command-sheet,
+body[data-studio-workspace="matrix"] .mobile-panel-backdrop,
+#matrixWorkspace[hidden],#matrixWorkspace [hidden] {display:none!important}
+body[data-studio-workspace="matrix"] .app .top {min-height:0;flex-wrap:wrap;height:auto}
+body[data-studio-workspace="matrix"] .top > .animator-workspace-launcher {display:flex!important;border:none;padding:0}
+#matrixWorkspace {
+  grid-area:matrix;display:grid;min-height:0;overflow:auto;min-width:0;
+  grid-template-columns:198px minmax(365px,1.15fr) minmax(340px,1fr);
+  grid-template-rows:auto minmax(500px,1fr);
+  grid-template-areas:"bar bar bar" "tools editor preview";
+  color:var(--text);background:var(--bg);font-size:13px;
+}
+#matrixWorkspace :is(button,input,select) {min-width:0;font:inherit}
+#matrixWorkspace button {padding:5px 10px;min-height:32px}
+#matrixWorkspace button.primary {font-weight:650}
+#matrixWorkspace button[aria-pressed=true] {border-color:var(--accent);background:#193b35;color:#81f1d7}
+#matrixWorkspace input[type=range] {margin:0;padding:0;accent-color:var(--accent);cursor:pointer}
+#matrixWorkspace input[type=checkbox] {margin:0;accent-color:var(--accent);width:16px;height:16px}
+#matrixWorkspace output {font:12px ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
+#matrixWorkspace h3 {margin:0;color:#d4e0e5;font-size:13px;font-weight:650}
+#matrixWorkspace p {font-size:12px;color:var(--muted);margin:0;line-height:1.55}
+#matrixWorkspace :is(.mx-row,.mx-bar,.mx-head,.mx-layer,.mx-address,.mx-title) {display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#matrixWorkspace .mx-bar {grid-area:bar;padding:9px 14px;gap:14px;border-bottom:1px solid var(--line);background:var(--panel)}
+#matrixWorkspace .mx-title {font-size:17px;letter-spacing:.3px}
+#matrixWorkspace .mx-title svg {color:var(--accent)}
+#matrixWorkspace [data-mx=name] {width:160px;background:var(--panel-2)}
+#matrixWorkspace [data-mx=status] {margin-right:auto;max-width:330px;font-size:12px;color:var(--muted);user-select:text}
+#matrixWorkspace [data-mx=status].mx-error {color:#ffac8b}
+#matrixWorkspace .mx-tools {grid-area:tools;background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
+#matrixWorkspace .mx-tools > div {display:grid;gap:10px;padding:15px 13px;border-bottom:1px solid var(--line)}
+#matrixWorkspace .mx-pairs {display:grid;grid-template-columns:1fr 1fr;gap:5px}
+#matrixWorkspace .mx-palette {display:grid;grid-template-columns:repeat(6,1fr);gap:5px}
+#matrixWorkspace .mx-palette button {min-height:23px;border:1px solid #ffffff25;padding:0;border-radius:4px}
+#matrixWorkspace .mx-palette button[aria-pressed=true] {outline:2px solid #effffb;outline-offset:1px}
+#matrixWorkspace [data-mx=color] {width:50px;cursor:pointer}
+#matrixWorkspace .mx-grid,#matrixWorkspace .mx-preview {display:flex;flex-direction:column;min-width:0;min-height:0}
+#matrixWorkspace .mx-grid {grid-area:editor;background:#11191e}
+#matrixWorkspace .mx-preview {grid-area:preview;border-left:1px solid var(--line);background:radial-gradient(ellipse at 50% 45%,#1d3039,#10171d 85%)}
+#matrixWorkspace .mx-head {min-height:54px;padding:9px 14px;background:#1a2227;border-bottom:1px solid var(--line)}
+#matrixWorkspace .mx-head .mx-row {margin-left:auto;gap:4px}
+#matrixWorkspace .mx-head span,#matrixWorkspace .mx-address span {font-size:12px;color:var(--muted)}
+#matrixWorkspace .mx-surface {position:relative;min-height:180px;flex:1}
+#matrixWorkspace .mx-surface canvas {display:block;position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+#matrixWorkspace canvas[data-mx=preview] {cursor:grab}
+#matrixWorkspace [data-mx=caption] {position:absolute;top:14px;left:14px;background:#0b141bd9;padding:5px 9px;border-radius:4px;color:#c5dedc;pointer-events:none}
+#matrixWorkspace .mx-address {justify-content:space-between;padding:8px 14px;color:#71e1c2}
+#matrixWorkspace .mx-layer,#matrixWorkspace .mx-params {border-top:1px solid var(--line);background:var(--panel);padding:14px;gap:10px}
+#matrixWorkspace .mx-layer label {display:flex;align-items:center;gap:6px}
+#matrixWorkspace .mx-layer input[type=number] {width:62px}
+#matrixWorkspace .mx-layer input[type=range] {flex:1}
+#matrixWorkspace .mx-params {display:grid}
+#matrixWorkspace .mx-params label {display:grid;grid-template-columns:76px minmax(50px,1fr) 60px;align-items:center;gap:6px;min-height:24px}
+#matrixWorkspace .mx-params label output {text-align:right}
+#matrixWorkspace .mx-params select {width:auto;margin-left:auto}
+#matrixWorkspace [data-mx=event] {margin-left:auto;color:var(--accent-2)}
+#matrixWorkspace dialog {color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:8px;width:min(410px,94vw);padding:20px}
+#matrixWorkspace dialog::backdrop {background:#080b0fbb}
+#matrixWorkspace dialog form {display:grid;gap:16px}
+#matrixWorkspace dialog h2 {margin:0;font-size:18px}
+#matrixWorkspace dialog select {margin-top:7px}
+@media(min-width:931px) and (max-height:820px) {
+  #matrixWorkspace .mx-tools > div {padding:9px 13px;gap:6px}
+  #matrixWorkspace .mx-tools p {line-height:1.35}
+}
+@media(max-width:930px){
+  #matrixWorkspace {grid-template-columns:182px minmax(0,1fr);grid-template-areas:"bar bar" "tools editor" "tools preview";grid-template-rows:auto minmax(480px,65vh) 540px}
+  #matrixWorkspace .mx-bar {gap:8px}
+}
+@media(max-width:820px){
+  body[data-studio-workspace="matrix"] .app .top > .brand {display:none}
+  body[data-studio-workspace="matrix"] .app .top {justify-content:center}
+  body[data-studio-workspace="matrix"] .bws-workspace-nav {gap:3px}
+  body[data-studio-workspace="matrix"] .bws-workspace-nav button {font-size:12px;padding:4px 7px}
+  body[data-studio-workspace="matrix"] .app .top #toolbarSnapGroup,body[data-studio-workspace="matrix"] .app .top #toolbarUndoGroup {display:none!important}
+}
+@media(max-width:570px){
+  #matrixWorkspace {grid-template-columns:minmax(0,1fr);grid-template-areas:"bar" "editor" "tools" "preview";grid-template-rows:auto minmax(445px,68vh) auto 510px}
+  #matrixWorkspace .mx-bar,#matrixWorkspace .mx-head {padding:8px;gap:6px}
+  #matrixWorkspace .mx-tools {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible}
+  #matrixWorkspace .mx-tools > div {padding:10px;align-content:start}
+  #matrixWorkspace button {padding:5px 7px}
+  #matrixWorkspace .mx-palette {grid-template-columns:repeat(4,1fr)}
+  #matrixWorkspace .mx-bar .mx-row {gap:5px}
+  #matrixWorkspace .mx-bar button {font-size:12px}
+  #matrixWorkspace [data-mx=size] {display:none}
+}

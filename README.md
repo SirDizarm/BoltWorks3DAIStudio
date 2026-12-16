@@ -2,7 +2,7 @@
 
 > Experimental preview: this application is under active development. Features may be incomplete and bugs can occur.
 
-Current preview version: **v50.0.63**, as loaded by `index.html`. Editable source lives in `app/`; older versioned bundles are generated outputs. See `D:\Game\PROJECT-LOCATIONS.md` for the BWE/BWS/GN folder map.
+The [studio entry point](index.html) identifies the current preview version and bundle. Editable source lives in `app/`. See `D:\Game\PROJECT-LOCATIONS.md` for the BWE/BWS/GN folder map.
 
 Enjoy BWS? [Star the project on GitHub](https://github.com/SirDizarm/BoltWorks3DAIStudio). Stars show support rather than a scored review.
 
@@ -42,6 +42,28 @@ versioned `studio-v*.js` file at the repository root, so direct file opening doe
 running server. After editing files under `app/modules/`, run
 `npm run build:studio` to refresh that bundle; `npm start` and `npm run check`
 also refresh it automatically.
+
+## Matrix
+
+Select **Matrix** beside Animation, or **More → Matrix** on mobile. Start with Rally 01 or choose **New → Create blank**. The Matrix draft is separate from the 3D scene. The browser keeps one local draft when storage is available. Use **Save Matrix** to keep a portable `.matrix.json` copy. **Open** restores one and Matrix Undo can revert that replacement.
+
+Each layer uses the same pixel IDs starting at 1 in the top left. They run right along +X, then down along +Z. Layers rise along +Y. **Line** joins two selected pixels, even if you change layers between clicks. It draws a pixel path. **Copy up** fills empty cells in the layer above. The first release allows 65,536 painted cells in grids ranging from 16³ to 256³.
+
+Drag the **Sprite stack** to turn it. Change **Layer gap** to inspect the slices. **Export sprites** downloads a ZIP containing a transparent atlas, a JSON slice map and a JavaScript example for drawing and triggering bumper release. The atlas is limited to 4096 × 4096 pixels.
+
+**Crash test** uses simplified top-down box colliders. Paint the bumper beyond the right edge of the body. Compare 4 and 12 m/s with an 8 m/s release threshold. Jump to **Impact**, then step forward or backward through the recorded poses. This is a fixed test rig with a scripted deflection after release. The example code leaves detached motion to your game.
+
+### Matrix tools for AI
+
+Local MCP provides these tools. Pass the JSON below under `params`. BoltWorksConnect plugins must explicitly declare Matrix methods. Matrix itself works without either connection.
+
+| Tool | Example parameters |
+|---|---|
+| `bws_matrix_inspect` | `{"detail":"pixel","layer":4,"pixel":34,"anchor":[1,1,1]}` |
+| `bws_matrix_edit` | `{"action":"line","from":[1,34],"to":[10,61],"part":"body","color":"#49d6b3"}` |
+| `bws_matrix_capture` | `{"mode":"test","frame":260,"speed":12,"threshold":8}` |
+
+Read the draft first. Use the returned revision as `expectedRevision` on edits. Each X, Y, Z anchor value is 0 for the low edge, 1 for the center or 2 for the high edge. Inspection returns coordinates in pixel units. Test poses use meters and radians. Inspection and capture can run a test with temporary settings without changing the draft. Run `node tools/matrix-check.mjs` to check the model and physics.
 
 ## Load a project from a URL
 
