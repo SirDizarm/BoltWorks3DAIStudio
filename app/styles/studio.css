@@ -4121,3 +4121,25 @@ body:not([data-studio-workspace="modeling"]) #modelPaintToggle { display: none; 
 #modelPaintBar input { width: 54px; }
 #modelPaintHint { color: #b7cfda; }
 body.model-painting #canvas { cursor: crosshair !important; }
+
+#modelPaintPixel:not([hidden]) {
+  position: fixed;
+  pointer-events: none;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  background: #10191ef5;
+  color: white;
+  border: 1px solid #87999f;
+  border-radius: 5px;
+  font: 12px monospace;
+}
+#modelPaintPixel::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background: var(--pixel);
+  border: 1px solid white;
+}

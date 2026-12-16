@@ -15,6 +15,7 @@ function setModelPaint(active) {
   finishModelStroke();
   document.body.classList.toggle("model-painting", active);
   paintBar.hidden = !active;
+  clearPaintHover();
   paintToggle.classList.toggle("active", active);
   paintToggle.setAttribute("aria-pressed", String(active));
   paintHint.textContent = paintHelp;
@@ -72,7 +73,9 @@ function modelPaintHit(x, y, rect, pick) {
       if (rgba[3] / 255 < mesh.material.alphaTest) continue;
       color = "#" + Array.from(rgba.slice(0, 3), c => c.toString(16).padStart(2, "0")).join("");
     }
-    return { mesh, u, v, color, face: hit.faceIndex };
+    const tile = hit.uv.clone().applyMatrix3(map.matrix);
+    const tileIndex = value => value === 1 ? 0 : Math.floor(value);
+    return { mesh, u, v, color, face: hit.faceIndex, tileX: tileIndex(tile.x), tileY: tileIndex(tile.y) };
   }
 }
 
@@ -180,6 +183,9 @@ function finishModelStroke() {
 
 function handleModelPaint(event) {
   if (paintBar.hidden || event.target !== canvas) return;
+  if (event.type === "pointermove" || event.type === "pointerdown" || event.type === "pointerup") {
+    paintPointer = { x: event.clientX, y: event.clientY, dirty: true };
+  }
   if (event.type === "pointerdown") {
     if (event.button !== 0 || spaceCameraMode || modelStroke) return;
     pendingScenePick = null;
@@ -206,4 +212,98 @@ function handleModelPaint(event) {
 }
 for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture"]) {
   canvas.parentElement.addEventListener(type, handleModelPaint, true);
+}
+
+// The guide exists only during the main viewport draw. The texture, undo
+// snapshots, reference views and exports always see the original material.
+const paintPixel = document.createElement("div");
+paintPixel.id = "modelPaintPixel";
+paintPixel.hidden = true;
+document.body.append(paintPixel);
+const paintCell = new THREE.Vector4();
+const paintCamera = new THREE.Matrix4();
+const paintProjection = new THREE.Matrix4();
+let paintPointer, paintHover, paintGuide, guideSource, guideVersion;
+
+function clearPaintHover() {
+  paintPixel.hidden = true;
+  paintPointer = paintHover = null;
+  paintGuide?.dispose();
+  paintGuide = guideSource = null;
+}
+canvas.addEventListener("pointerleave", clearPaintHover);
+window.addEventListener("blur", clearPaintHover);
+
+function paintHoverMaterial() {
+  if (!paintPointer || paintBar.hidden || spaceCameraMode) {
+    paintPixel.hidden = true;
+    return;
+  }
+  camera.updateMatrixWorld();
+  const { x, y } = paintPointer;
+  if (paintPointer.dirty || !paintCamera.equals(camera.matrixWorld) ||
+      !paintProjection.equals(camera.projectionMatrix) || !paintHover?.mesh.parent ||
+      paintHover.mesh.isSkinnedMesh || animationState.playing) {
+    paintCamera.copy(camera.matrixWorld);
+    paintProjection.copy(camera.projectionMatrix);
+    paintPointer.dirty = false;
+    const rect = canvas.getBoundingClientRect();
+    paintHover = null;
+    if (x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom) {
+      try { paintHover = modelPaintHit(x, y, rect, true); }
+      catch { /* Missing UVs or inaccessible pixels are reported on click. */ }
+    }
+  }
+  const hit = paintHover;
+  if (hit?.u === undefined || !hit.mesh.material.map ||
+      (modelStroke?.target && modelStroke.target.mesh !== hit.mesh)) {
+    paintPixel.hidden = true;
+    return;
+  }
+  const source = hit.mesh.material;
+  const map = source.map;
+  const { width, height } = map.image;
+  const label = hit.u + ", " + hit.v;
+  if (paintPixel.textContent !== label) paintPixel.textContent = label;
+  paintPixel.style.setProperty("--pixel", hit.color);
+  paintPixel.style.left = (x > innerWidth - 145 ? x - 138 : x + 17) + "px";
+  paintPixel.style.top = (y > innerHeight - 48 ? y - 40 : y + 17) + "px";
+  paintPixel.hidden = false;
+
+  // Use the unwrapped tile under the cursor, so repeats elsewhere stay clear.
+  const row = map.flipY ? height - 1 - hit.v : hit.v;
+  paintCell.set(width, height, hit.u + .5 + width * hit.tileX, row + .5 + height * hit.tileY);
+  if (source !== guideSource || source.version !== guideVersion || paintGuide.map !== map) {
+    paintGuide?.dispose();
+    guideSource = source;
+    guideVersion = source.version;
+    paintGuide = source.clone();
+    paintGuide.customProgramCacheKey = () => source.customProgramCacheKey() + "-paint-pixel";
+    paintGuide.onBeforeCompile = (shader, renderer) => {
+      source.onBeforeCompile(shader, renderer);
+      shader.uniforms.paintCell = { value: paintCell };
+      shader.fragmentShader = "uniform vec4 paintCell;\n" + shader.fragmentShader.replace(
+        "#include <colorspace_fragment>", `#include <colorspace_fragment>
+        #ifdef USE_MAP
+          vec2 cell = vMapUv * paintCell.xy - paintCell.zw;
+          vec2 edge = 0.5 - abs(cell);
+          vec2 pixels = edge / max(fwidth(cell), vec2(0.000001));
+          float d = min(pixels.x, pixels.y);
+          if (d >= 0.0) {
+            vec3 ink = d < 1.0 ? vec3(0.02) : vec3(0.4, 1.0, 0.9);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, ink, d < 2.5 ? 1.0 : 0.12);
+          }
+        #endif`);
+    };
+  }
+  return hit.mesh;
+}
+
+function renderModelPaintView() {
+  const mesh = paintHoverMaterial();
+  if (!mesh) return renderer.render(scene, camera);
+  const original = mesh.material;
+  mesh.material = paintGuide;
+  try { renderer.render(scene, camera); }
+  finally { mesh.material = original; }
 }

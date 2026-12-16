@@ -1104,7 +1104,8 @@ function animate() {
   }
   surfaceFrontTransform.visible = false;
   surfaceSideTransform.visible = false;
-  renderer.render(scene, camera);
+  if (paintBar.hidden) renderer.render(scene, camera);
+  else renderModelPaintView();
   const mainBackground = scene.background;
   const mainFog = scene.fog;
   scene.background = studioBackground;
