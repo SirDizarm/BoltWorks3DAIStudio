@@ -1270,11 +1270,50 @@ function textureEditorPartMeshes() {
   return objects.filter(mesh => mesh?.geometry?.getAttribute("position"));
 }
 
+// Keep the active mesh as the channel owner. Select All changes the UV
+// scope without replacing the open image, layers, paint history or view.
+let textureEditorAtlas = null;
+
+function textureEditorAtlasParts(mesh) {
+  const { config, url, name } = materialTextureChannelData(mesh, textureEditorState.channel);
+  if (!url || !mesh.userData[config.nameKey]) return [mesh];
+  return objects.filter(part => part.geometry?.attributes.uv &&
+    part.userData[config.nameKey] === name && part.userData[config.urlKey] === url);
+}
+
+function setTextureEditorScope(mesh, all) {
+  textureEditorAtlas = null;
+  if (all) {
+    const parts = textureEditorAtlasParts(mesh);
+    const outline = [];
+    const triangles = parts.flatMap(part => {
+      const faces = uvTrianglesForMesh(part);
+      appendUvIslandEdges(outline, faces, part.geometry);
+      // Mirrored islands must add to the nonzero clip mask, never cancel it.
+      for (const tri of faces) {
+        const [a, b, c] = tri;
+        if ((b.u-a.u)*(c.v-a.v) < (b.v-a.v)*(c.u-a.u)) tri.reverse();
+      }
+      return faces;
+    });
+    textureEditorAtlas = { parts, outline, triangles };
+    els.textureEditorShowUv.checked = true;
+    els.textureEditorEditUv.checked = false;
+  }
+  for (const control of [els.textureEditorEditUv, els.textureEditorScaleUv, els.textureEditorUvWidth,
+    els.textureEditorUvHeight, els.textureEditorApplyUvScaleBtn]) control.disabled = all;
+  const { config, name } = materialTextureChannelData(mesh, textureEditorState.channel);
+  els.textureEditorMeshName.textContent = (all ? name : mesh.name) + " - " + config.label;
+  els.textureEditorPartSelect.value = all ? "__all__" : mesh.userData.id;
+}
+
 function syncTextureEditorPartSelect() {
   if (!els.textureEditorPartSelect) return;
   const parts = textureEditorPartMeshes();
   const labels = new Map();
-  els.textureEditorPartSelect.replaceChildren(...parts.map(mesh => {
+  const count = textureEditorAtlasParts(textureEditorMesh()).length;
+  const all = new Option("Select All (" + count + " on this texture)", "__all__");
+  els.textureEditorPartSelect.replaceChildren(all, ...parts.map(mesh => {
     const option = document.createElement("option");
     option.value = mesh.userData.id;
     const boneName = typeof boneById === "function" ? boneById(mesh.userData.minecraft?.boneId || mesh.userData.minecraftBoneId)?.name : "";
@@ -1286,7 +1325,7 @@ function syncTextureEditorPartSelect() {
     return option;
   }));
   els.textureEditorPartSelect.value = textureEditorState.meshId || "";
-  els.textureEditorPartSelect.disabled = parts.length < 2;
+  els.textureEditorPartSelect.disabled = !parts.length;
 }
 
 function syncTextureEditorButton() {
@@ -1398,6 +1437,7 @@ function selectedUvTrianglesForMesh(mesh) {
 }
 
 function textureEditorMaskTriangles(mesh) {
+  if (textureEditorAtlas) return textureEditorAtlas.triangles;
   const selectedTriangles = selectedUvTrianglesForMesh(mesh);
   return els.textureEditorSelectedOnly?.checked && selectedTriangles.length
     ? selectedTriangles
@@ -2315,7 +2355,7 @@ function setTextureEditorZoom(nextZoom, anchor = null, pointerEvent = null) {
   else hideTextureEditorPointerPreview();
 }
 
-function drawUvIslandOutlines(context, triangles, rect, color, width, geometry) {
+function appendUvIslandEdges(path, triangles, geometry) {
   const edges = new Map();
   const pos = geometry.getAttribute("position");
   for (const tri of triangles) {
@@ -2335,9 +2375,18 @@ function drawUvIslandOutlines(context, triangles, rect, color, width, geometry) 
       else edges.set(key, {a, b, mask});
     }
   }
-  context.beginPath();
   for (const {a, b, mask} of edges.values()) {
     if (mask === 3) continue;
+    path.push({ a, b });
+  }
+}
+
+function drawUvIslandOutlines(context, triangles, rect, color, width, geometry, cachedPath = null) {
+  if (!triangles.length) return;
+  const outline = cachedPath || [];
+  if (!cachedPath) appendUvIslandEdges(outline, triangles, geometry);
+  context.beginPath();
+  for (const {a, b} of outline) {
     context.moveTo(rect.left + a.u * rect.width, rect.top + a.v * rect.height);
     context.lineTo(rect.left + b.u * rect.width, rect.top + b.v * rect.height);
   }
@@ -2407,8 +2456,8 @@ function renderTextureEditor() {
   textureEditorState.drawingRect = drawRect;
   context.drawImage(source, drawRect.left, drawRect.top, drawRect.width, drawRect.height);
 
-  const allTriangles = uvTrianglesForMesh(mesh);
-  const selectedTriangles = selectedUvTrianglesForMesh(mesh);
+  const allTriangles = textureEditorAtlas?.triangles ?? uvTrianglesForMesh(mesh);
+  const selectedTriangles = textureEditorAtlas ? [] : selectedUvTrianglesForMesh(mesh);
   const isolatedTriangles = selectedTriangles.length ? selectedTriangles : allTriangles;
   const onlySelected = !!els.textureEditorSelectedOnly.checked && isolatedTriangles.length;
   if (onlySelected) {
@@ -2443,7 +2492,7 @@ function renderTextureEditor() {
   }
   if (els.textureEditorShowUv.checked) {
     if (!onlySelected || !selectedTriangles.length) {
-      drawUvIslandOutlines(context, allTriangles, drawRect, "#fff", 1, mesh.geometry);
+      drawUvIslandOutlines(context, allTriangles, drawRect, "#fff", 1, mesh.geometry, textureEditorAtlas?.outline);
     }
     drawUvIslandOutlines(context, selectedTriangles, drawRect, "#ffbf47", 2, mesh.geometry);
   }
@@ -2535,11 +2584,13 @@ function renderTextureEditor() {
     context.restore();
   }
 
-  els.textureEditorInfo.textContent = selectedTriangles.length
+  els.textureEditorInfo.textContent = textureEditorAtlas
+    ? `All ${textureEditorAtlas.parts.length} parts on this texture. ${onlySelected ? "Paint locked to their UV islands." : "Paint anywhere on the image."} Select one part to edit its UV layout.`
+    : selectedTriangles.length
     ? `${onlySelected ? "Isolating" : "Showing"} ${selectedTriangles.length} selected UV triangle${selectedTriangles.length === 1 ? "" : "s"} on ${mesh.name}.`
     : onlySelected
       ? `Isolating every UV island used by ${mesh.name}; all other texture areas are hidden and protected.`
-      : `Showing the full texture for ${mesh.name}; painting is still clipped to this part's UV islands.`;
+      : `Showing the full texture for ${mesh.name}; UV lock is off.`;
   if (els.textureEditorZoomValue) els.textureEditorZoomValue.textContent = `${Math.round(zoom * 100)}%`;
   syncTextureEditorSelectionUi();
   renderTextureEditorBrushPreview();
@@ -2805,8 +2856,10 @@ async function replaceTextureEditorChannel(dataUrl, textureName) {
   recordHistory("replace texture in editor");
   const registeredName = registerTextureAsset(textureName || "Texture", dataUrl, { replace: true }) || textureName || "Texture";
   textureEditorDrafts.delete(textureEditorDraftKey(mesh.userData.id, channel));
-  applyMaterialTextureChannel(mesh, channel, dataUrl, registeredName);
+  const atlas = textureEditorAtlas;
+  for (const part of atlas?.parts || [mesh]) applyMaterialTextureChannel(part, channel, dataUrl, registeredName);
   await loadTextureEditorChannel(mesh, channel);
+  if (atlas) setTextureEditorScope(mesh, true);
   refreshTextureLibraryUi();
   syncInspector();
   updateAll();
@@ -2997,8 +3050,8 @@ async function loadTextureEditorChannel(mesh, channel = "baseColor") {
       ? Number(draft.channelValue)
       : 100);
   }
-  els.textureEditorMeshName.textContent = `${mesh.name} - ${channelData.config.label}`;
   syncTextureEditorPartSelect();
+  setTextureEditorScope(mesh, false);
   syncTextureEditorChannelUi(channelData.channel);
   setTextureEditorTool(textureEditorState.tool);
   setTextureEditorSymmetry(textureEditorState.symmetry);
@@ -3009,9 +3062,20 @@ async function loadTextureEditorChannel(mesh, channel = "baseColor") {
 }
 
 async function switchTextureEditorPart(meshId) {
-  if (!textureEditorState.open || meshId === textureEditorState.meshId) return;
-  const mesh = findObject(meshId);
-  if (!ensureTextureEditorUv(mesh)) return;
+  if (!textureEditorState.open) return;
+  const current = textureEditorMesh();
+  const all = meshId === "__all__";
+  const mesh = all ? current : findObject(meshId);
+  if (!ensureTextureEditorUv(mesh)) {
+    els.textureEditorPartSelect.value = textureEditorAtlas ? "__all__" : current.userData.id;
+    return;
+  }
+  if (mesh === current || textureEditorAtlasParts(current).includes(mesh)) {
+    textureEditorState.meshId = mesh.userData.id;
+    setTextureEditorScope(mesh, all);
+    renderTextureEditor();
+    return;
+  }
   const activeChannel = textureEditorState.channel;
   const activeTool = textureEditorState.tool || "brush";
   const activeSymmetry = textureEditorState.symmetry || "none";
@@ -3095,6 +3159,7 @@ function closeTextureEditor() {
   textureEditorState.renderFrame = 0;
   hideTextureEditorPointerPreview();
   textureEditorState.open = false;
+  textureEditorAtlas = null;
   textureEditorState.meshId = null;
   textureEditorState.sourceCanvas = null;
   textureEditorState.layers = [];

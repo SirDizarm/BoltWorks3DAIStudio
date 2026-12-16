@@ -1886,6 +1886,7 @@ function createSingleTriangleUvHoleFixture() {
   ].map(name => functionSource(meshesSource, name)).join("\n"), context);
   const source = new THREE.BoxGeometry(2, 2, 2).toNonIndexed();
   // A finely tessellated flat panel should export one perimeter and no diagonals.
+  vm.runInContext(functionSource(meshesSource, "appendUvIslandEdges"), context);
   vm.runInContext(functionSource(meshesSource, "drawUvIslandOutlines"), context);
   const panel = new THREE.PlaneGeometry(4, 1, 100, 50);
   const panelPlan = context.buildSmartUvLayoutPlan(panel, { padding: 2 });
@@ -1899,6 +1900,11 @@ function createSingleTriangleUvHoleFixture() {
   const pen = { beginPath() {}, moveTo() {}, lineTo() { lines++; }, stroke() {} };
   context.drawUvIslandOutlines(pen, corners, {left: 0, top: 0, width: 512, height: 512}, "#fff", 1, panelPlan.sourceGeometry);
   if (lines !== 300 || panelPlan.islands.length !== 1) throw new Error("UV guide must outline the 300 perimeter edges of a 10,000-triangle panel.");
+  const combined = [];
+  for (let i = 0; i < 2; i++) context.appendUvIslandEdges(combined, corners, panelPlan.sourceGeometry);
+  lines = 0;
+  context.drawUvIslandOutlines(pen, corners, {left: 0, top: 0, width: 512, height: 512}, "#fff", 1, null, combined);
+  if (lines !== 600) throw new Error("Select All must preserve both panel outlines without internal edges.");
   panel.dispose();
   panelPlan.sourceGeometry.dispose();
   const originalPositions = [...source.getAttribute("position").array];
