@@ -46,6 +46,7 @@ function syncAnimatorClipSelect(){
 function setBwsStudioWorkspace(name,{initial=false}={}){
  const next=['modeling','rigging','animation','matrix'].includes(name)?name:'modeling';
  if(!initial&&next===bwsStudioWorkspace)return;
+ if(!initial&&next!=='modeling')setModelPaint(false);
  animationState.playing=false;
  // Complete explicit bind-pose editing before entering another workspace.
  if(!initial&&tPoseFittingMode&&next!=='rigging'){

@@ -747,6 +747,7 @@ function applyGameplayCharacterPreviewPose(poses) {
 }
 
 function openGameplayPreview() {
+  setModelPaint(false);
   if (isDiceDemo()) { openDicePhysics();return true; }
   if (!els.gameplayPreview || !gameplayRenderer) return false;
   // The animator's live key collection is the newest source of truth. Commit
@@ -2663,7 +2664,7 @@ els.textureEditorCanvas.addEventListener("pointerdown", event => {
     applyGlassBreakEffect(point);
     return;
   }
-  if (textureEditorState.tool === "eyedropper") {
+  if (textureEditorState.tool === "eyedropper" || (textureEditorState.tool === "pen" && event.ctrlKey)) {
     sampleTextureEditorColor(point);
     return;
   }
@@ -2699,6 +2700,14 @@ els.textureEditorCanvas.addEventListener("pointermove", event => {
   }
   const point = textureEditorPointFromEvent(event);
   textureEditorState.hoverPoint = point;
+  if (textureEditorState.tool === "pen" && event.ctrlKey) {
+    hideTextureEditorPointerPreview();
+    if (textureEditorState.isPainting && point) {
+      textureEditorState.lastPoint = null;
+      sampleTextureEditorColor(point);
+    }
+    return;
+  }
   syncTextureEditorPointerPreview(event);
   if (textureEditorState.isSelecting && point) {
     const draft = textureEditorState.selectionDraft;

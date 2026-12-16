@@ -33,6 +33,7 @@ export const studioModuleOrder = Object.freeze([
   "hand-animation",
   "pose-straightener",
   "dice-demo",
+  "model-paint",
   "panels",
   "scene-studio",
   "edition-handoff",

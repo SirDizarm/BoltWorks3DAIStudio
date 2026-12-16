@@ -3949,6 +3949,7 @@ function updateTransformAttachment() {
   transform.detach();
   transform.visible = false;
   finishScaleDragSession();
+  if (document.body.classList.contains("model-painting")) return;
   const transformTargets = transformTargetObjects();
   const pivotTargets = pivotManagedObjects();
   const animatorRigObjectTransform = document.body.classList.contains("animator-workspace-active")

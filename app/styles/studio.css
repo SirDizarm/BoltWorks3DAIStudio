@@ -4096,3 +4096,28 @@ button.mesh-preview-button:focus-visible { outline: 2px solid #73d8bf; outline-o
 .app.animator-mode .animation-key-actions { position: static; box-shadow: none; }
 .app.animator-mode .animation-frame-readout { min-width: 0; flex-wrap: wrap; gap: 12px; }
 .app.animator-mode .animation-key-actions { justify-content: flex-start; flex-wrap: wrap; }
+
+body:not([data-studio-workspace="modeling"]) #modelPaintToggle { display: none; }
+#modelPaintBar:not([hidden]) {
+  position: absolute;
+  bottom: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: max-content;
+  max-width: 95%;
+  padding: 8px;
+  background: #10191ef5;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  font-size: 13px;
+}
+#modelPaintBar label { display: flex; align-items: center; gap: 4px; }
+#modelPaintBar input { width: 54px; }
+#modelPaintHint { color: #b7cfda; }
+body.model-painting #canvas { cursor: crosshair !important; }
