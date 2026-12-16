@@ -2052,6 +2052,13 @@ function textureEditorBrushSettings() {
 }
 
 function stampTextureEditorBrush(context, point, settings, erasing = false) {
+  if (settings.size === 1) {
+    context.save();
+    if (erasing) context.globalCompositeOperation = "destination-out";
+    stampTextureEditorPen(context, point, settings);
+    context.restore();
+    return;
+  }
   const radius = settings.size * .5;
   const innerRadius = Math.max(0, radius * settings.hardness);
   context.save();
@@ -2120,8 +2127,9 @@ function renderTextureEditorBrushPreview() {
   const context = canvas.getContext("2d");
   const settings = textureEditorBrushSettings();
   const tool = textureEditorState.tool || "none";
-  const nativeHeight = Math.max(11, Math.min(96, Math.ceil(settings.size) + 6));
-  const nativeWidth = Math.max(25, Math.round(nativeHeight * (canvas.width / canvas.height)));
+  const pixelScale = Math.min(20, Math.max(1, Math.floor(canvas.height / (settings.size + 1))));
+  const nativeHeight = Math.max(Math.ceil(canvas.height / pixelScale), Math.ceil(settings.size) + 2);
+  const nativeWidth = Math.ceil(nativeHeight * canvas.width / canvas.height);
   const preview = document.createElement("canvas");
   preview.width = nativeWidth;
   preview.height = nativeHeight;
@@ -2139,7 +2147,10 @@ function renderTextureEditorBrushPreview() {
   else if (tool === "brush" || tool === "eraser") stampTextureEditorBrush(previewContext, center, settings, false);
   context.clearRect(0, 0, canvas.width, canvas.height);
   context.imageSmoothingEnabled = false;
-  context.drawImage(preview, 0, 0, canvas.width, canvas.height);
+  const scale = Math.min(pixelScale, (canvas.height - 2) / settings.size);
+  const left = Math.round(canvas.width / 2 - center.x * scale);
+  const top = Math.round(canvas.height / 2 - center.y * scale);
+  context.drawImage(preview, left, top, nativeWidth * scale, nativeHeight * scale);
   if (!["pen", "brush", "spray", "eraser"].includes(tool)) {
     context.fillStyle = "rgba(10,15,18,.88)";
     context.fillRect(0, 0, canvas.width, canvas.height);
@@ -2225,7 +2236,8 @@ function syncTextureEditorPointerPreview(event) {
   let internalTop;
   let internalWidth;
   let internalHeight;
-  if (tool === "pen") {
+  const square = tool === "pen" || (settings.size === 1 && (tool === "brush" || tool === "eraser"));
+  if (square) {
     // Use the exact same integer-pixel rectangle as the paint stamp. This keeps
     // the pointer feedback locked to the pixels that will actually be changed.
     const stamp = textureEditorPenStampRect(sourcePoint, settings);
@@ -2246,8 +2258,9 @@ function syncTextureEditorPointerPreview(event) {
   }
   preview.className = `texture-editor-pointer-preview ${tool}`;
   preview.style.display = "block";
+  preview.style.borderRadius = square ? "0" : "";
   preview.style.width = `${Math.max(1, internalWidth * cssScaleX)}px`;
-  preview.style.height = `${Math.max(1, internalHeight * cssScaleY)}px`;
+  preview.style.height = square ? preview.style.width : `${Math.max(1, internalHeight * cssScaleY)}px`;
   preview.style.transform = `translate3d(${internalLeft * cssScaleX}px, ${internalTop * cssScaleY}px, 0)`;
 }
 
@@ -2271,13 +2284,20 @@ function observeTextureEditorStage() {
   textureEditorResizeObserver.observe(stage);
 }
 
+function textureEditorFitScale(source) {
+  const canvas = els.textureEditorCanvas;
+  return Math.min(canvas.width / source.width, canvas.height / source.height);
+}
+
 function setTextureEditorZoom(nextZoom, anchor = null, pointerEvent = null) {
   const canvas = els.textureEditorCanvas;
   const source = currentTextureEditorCanvas();
   if (!canvas || !source) return;
   const oldRect = textureEditorState.drawingRect;
-  const zoom = Math.max(.25, Math.min(8, nextZoom));
-  if (anchor && oldRect) {
+  const fitScale = textureEditorFitScale(source);
+  const zoom = Math.max(Math.min(.25, 20 / fitScale), Math.min(Math.max(8, 64 / fitScale), nextZoom));
+  if (!anchor) anchor = { x: canvas.width / 2, y: canvas.height / 2 };
+  if (oldRect) {
     const u = (anchor.x - oldRect.left) / oldRect.width;
     const v = (anchor.y - oldRect.top) / oldRect.height;
     const base = fitTextureRect(source.width, source.height, canvas.width, canvas.height);
@@ -2292,6 +2312,7 @@ function setTextureEditorZoom(nextZoom, anchor = null, pointerEvent = null) {
   // pointer. Recalculate the lightweight preview immediately from that same
   // event so it scales during the scroll gesture instead of after mousemove.
   if (pointerEvent) syncTextureEditorPointerPreview(pointerEvent);
+  else hideTextureEditorPointerPreview();
 }
 
 function drawUvIslandOutlines(context, triangles, rect, color, width, geometry) {
@@ -2378,6 +2399,11 @@ function renderTextureEditor() {
     left: (canvas.width - baseRect.width * zoom) / 2 + (textureEditorState.panX || 0),
     top: (canvas.height - baseRect.height * zoom) / 2 + (textureEditorState.panY || 0)
   };
+  // Align enlarged cells with the canvas raster, including odd-sized stages.
+  if (drawRect.width >= source.width) {
+    drawRect.left = Math.round(drawRect.left);
+    drawRect.top = Math.round(drawRect.top);
+  }
   textureEditorState.drawingRect = drawRect;
   context.drawImage(source, drawRect.left, drawRect.top, drawRect.width, drawRect.height);
 
@@ -2532,7 +2558,7 @@ function textureEditorStrokeTo(point) {
   const steps = Math.max(1, Math.ceil(distance / Math.max(1, settings.size * .18)));
   context.save();
   textureEditorClipToActiveMask(context, mesh, source);
-  for (let step = 0; step <= steps; step += 1) {
+  for (let step = 1; step <= steps; step += 1) {
     const amount = step / steps;
     const stampPoint = {
       x: from.x + (point.x - from.x) * amount,

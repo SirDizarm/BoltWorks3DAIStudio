@@ -2575,9 +2575,14 @@ for (const button of els.textureEditorSymmetryButtons || []) {
 els.textureEditorClearSelectionBtn?.addEventListener("click", clearTextureEditorSelection);
 els.textureEditorZoomOutBtn?.addEventListener("click", () => setTextureEditorZoom((textureEditorState.zoom || 1) / 1.25));
 els.textureEditorZoomInBtn?.addEventListener("click", () => setTextureEditorZoom((textureEditorState.zoom || 1) * 1.25));
+document.querySelector("#textureEditorPixelZoomBtn").addEventListener("click", () => {
+  const source = currentTextureEditorCanvas();
+  if (source) setTextureEditorZoom(20 / textureEditorFitScale(source));
+});
 els.textureEditorZoomResetBtn?.addEventListener("click", () => {
   textureEditorState.panX = 0;
   textureEditorState.panY = 0;
+  textureEditorState.drawingRect = null;
   setTextureEditorZoom(1);
 });
 els.textureEditorAddLayerBtn?.addEventListener("click", addTextureEditorLayer);

@@ -2364,6 +2364,8 @@ label {
 }
 
 #textureEditorBrushPreview {
+  box-sizing: content-box;
+  flex-shrink: 0;
   image-rendering: pixelated;
   width: 128px;
   height: 54px;
